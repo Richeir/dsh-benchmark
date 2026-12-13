@@ -3,12 +3,18 @@ import type { AppMetadata } from "./AppMetadata";
 import type { AppMetadataReq } from "./AppMetadataReq";
 import type { BenchmarkArtifactReadReq } from "./BenchmarkArtifactReadReq";
 import type { BenchmarkArtifactReadRes } from "./BenchmarkArtifactReadRes";
+import type { BenchmarkExportSessionReq } from "./BenchmarkExportSessionReq";
+import type { BenchmarkExportSessionRes } from "./BenchmarkExportSessionRes";
+import type { BenchmarkPerformance } from "./BenchmarkPerformance";
+import type { BenchmarkPerformanceReq } from "./BenchmarkPerformanceReq";
 import type { BenchmarkProfileInspect } from "./BenchmarkProfileInspect";
 import type { BenchmarkProfileInspectReq } from "./BenchmarkProfileInspectReq";
 import type { BenchmarkRun } from "./BenchmarkRun";
 import type { BenchmarkRunCancelReq } from "./BenchmarkRunCancelReq";
 import type { BenchmarkRunDeleteReq } from "./BenchmarkRunDeleteReq";
 import type { BenchmarkRunDetail } from "./BenchmarkRunDetail";
+import type { BenchmarkRunEventsReq } from "./BenchmarkRunEventsReq";
+import type { BenchmarkRunEventsRes } from "./BenchmarkRunEventsRes";
 import type { BenchmarkRunGetReq } from "./BenchmarkRunGetReq";
 import type { BenchmarkRunListReq } from "./BenchmarkRunListReq";
 import type { BenchmarkRunOpenDirectoryReq } from "./BenchmarkRunOpenDirectoryReq";
@@ -21,13 +27,10 @@ import type { BenchmarkTaskCatalogItem } from "./BenchmarkTaskCatalogItem";
 import type { BenchmarkTaskCatalogReq } from "./BenchmarkTaskCatalogReq";
 import type { DatabaseInfo } from "./DatabaseInfo";
 import type { DatabaseInfoReq } from "./DatabaseInfoReq";
-import type { Entry } from "./Entry";
-import type { EntryDeleteReq } from "./EntryDeleteReq";
-import type { EntryGetReq } from "./EntryGetReq";
-import type { EntryListReq } from "./EntryListReq";
-import type { EntryUpsertReq } from "./EntryUpsertReq";
 import type { OpenDatabaseDirectoryReq } from "./OpenDatabaseDirectoryReq";
 import type { PickDirectoryReq } from "./PickDirectoryReq";
+import type { PluginDiagnostics } from "./PluginDiagnostics";
+import type { PluginDiagnosticsReq } from "./PluginDiagnosticsReq";
 import type { Settings } from "./Settings";
 import type { SettingsGetReq } from "./SettingsGetReq";
 import type { SettingsSetReq } from "./SettingsSetReq";
@@ -37,8 +40,6 @@ import type { TestPreset } from "./TestPreset";
 import type { TestPresetDeleteReq } from "./TestPresetDeleteReq";
 import type { TestPresetListReq } from "./TestPresetListReq";
 import type { TestPresetUpsertReq } from "./TestPresetUpsertReq";
-import type { Workspace } from "./Workspace";
-import type { WorkspaceListReq } from "./WorkspaceListReq";
 
 /**
  * Single source of truth for the command surface.
@@ -46,4 +47,4 @@ import type { WorkspaceListReq } from "./WorkspaceListReq";
  * `ts-rs` generates the TypeScript bindings from this type and its
  * dependencies. Do not hand-edit the generated file.
  */
-export type RpcSchema = { app_metadata: [AppMetadataReq, AppMetadata], workspace_list: [WorkspaceListReq, Array<Workspace>], entry_list: [EntryListReq, Array<Entry>], entry_get: [EntryGetReq, Entry], entry_upsert: [EntryUpsertReq, Entry], entry_delete: [EntryDeleteReq, null], settings_get: [SettingsGetReq, Settings], settings_set: [SettingsSetReq, Settings], system_status: [SystemStatusReq, SystemStatus], test_preset_list: [TestPresetListReq, Array<TestPreset>], test_preset_upsert: [TestPresetUpsertReq, TestPreset], test_preset_delete: [TestPresetDeleteReq, null], pick_directory: [PickDirectoryReq, string | null], database_info: [DatabaseInfoReq, DatabaseInfo], open_database_directory: [OpenDatabaseDirectoryReq, null], benchmark_run_start: [BenchmarkRunStartReq, BenchmarkRunStartRes], benchmark_run_list: [BenchmarkRunListReq, Array<BenchmarkRun>], benchmark_run_get: [BenchmarkRunGetReq, BenchmarkRunDetail], benchmark_run_cancel: [BenchmarkRunCancelReq, null], benchmark_run_delete: [BenchmarkRunDeleteReq, null], benchmark_artifact_read: [BenchmarkArtifactReadReq, BenchmarkArtifactReadRes], benchmark_run_open_directory: [BenchmarkRunOpenDirectoryReq, null], benchmark_settings_get: [BenchmarkSettingsGetReq, BenchmarkSettings], benchmark_settings_set: [BenchmarkSettingsSetReq, BenchmarkSettings], benchmark_task_catalog: [BenchmarkTaskCatalogReq, Array<BenchmarkTaskCatalogItem>], benchmark_profile_inspect: [BenchmarkProfileInspectReq, BenchmarkProfileInspect], };
+export type RpcSchema = { app_metadata: [AppMetadataReq, AppMetadata], settings_get: [SettingsGetReq, Settings], settings_set: [SettingsSetReq, Settings], system_status: [SystemStatusReq, SystemStatus], test_preset_list: [TestPresetListReq, Array<TestPreset>], test_preset_upsert: [TestPresetUpsertReq, TestPreset], test_preset_delete: [TestPresetDeleteReq, null], pick_directory: [PickDirectoryReq, string | null], database_info: [DatabaseInfoReq, DatabaseInfo], open_database_directory: [OpenDatabaseDirectoryReq, null], benchmark_run_start: [BenchmarkRunStartReq, BenchmarkRunStartRes], benchmark_run_list: [BenchmarkRunListReq, Array<BenchmarkRun>], benchmark_run_get: [BenchmarkRunGetReq, BenchmarkRunDetail], benchmark_run_cancel: [BenchmarkRunCancelReq, null], benchmark_run_delete: [BenchmarkRunDeleteReq, null], benchmark_artifact_read: [BenchmarkArtifactReadReq, BenchmarkArtifactReadRes], benchmark_run_open_directory: [BenchmarkRunOpenDirectoryReq, null], benchmark_export_session: [BenchmarkExportSessionReq, BenchmarkExportSessionRes], benchmark_run_events: [BenchmarkRunEventsReq, BenchmarkRunEventsRes], benchmark_performance: [BenchmarkPerformanceReq, BenchmarkPerformance], benchmark_settings_get: [BenchmarkSettingsGetReq, BenchmarkSettings], benchmark_settings_set: [BenchmarkSettingsSetReq, BenchmarkSettings], benchmark_task_catalog: [BenchmarkTaskCatalogReq, Array<BenchmarkTaskCatalogItem>], benchmark_profile_inspect: [BenchmarkProfileInspectReq, BenchmarkProfileInspect], plugin_diagnostics: [PluginDiagnosticsReq, PluginDiagnostics], };
