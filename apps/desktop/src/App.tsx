@@ -176,11 +176,85 @@ function formatElapsed(ms: number | null): string {
   return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
 }
 
-function overallPassRate(runs: BenchmarkRun[]): string {
+function overallPassRateValue(runs: BenchmarkRun[]): number | null {
   const total = runs.reduce((sum, run) => sum + run.totalTasks, 0);
-  if (total === 0) return "—";
+  if (total === 0) return null;
   const passed = runs.reduce((sum, run) => sum + run.passed, 0);
-  return `${Math.round((passed / total) * 100)}%`;
+  return Math.round((passed / total) * 100);
+}
+
+function BrandLogo() {
+  return (
+    <svg
+      viewBox="0 0 32 32"
+      width="22"
+      height="22"
+      fill="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="dsh-brand-grad" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="var(--accent-bright)" />
+          <stop offset="100%" stopColor="var(--success)" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M16 3 27.5 9.5v13L16 29 4.5 22.5v-13L16 3Z"
+        stroke="url(#dsh-brand-grad)"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M9.5 16h3.5l2-4.5 2.5 9 2-4.5h3"
+        stroke="url(#dsh-brand-grad)"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function PassRateRing({ percent }: { percent: number | null }) {
+  const radius = 17;
+  const circumference = 2 * Math.PI * radius;
+  const clamped = percent === null ? 0 : Math.max(0, Math.min(100, percent));
+  const dashOffset = circumference * (1 - clamped / 100);
+  const strokeColor =
+    percent === null
+      ? "var(--dim)"
+      : percent >= 80
+        ? "var(--success)"
+        : percent >= 50
+          ? "var(--warning)"
+          : "var(--danger)";
+
+  return (
+    <div className="kpi-ring" aria-hidden="true">
+      <svg viewBox="0 0 44 44" width="44" height="44">
+        <circle
+          cx="22"
+          cy="22"
+          r={radius}
+          fill="none"
+          stroke="var(--border)"
+          strokeWidth="4"
+        />
+        <circle
+          cx="22"
+          cy="22"
+          r={radius}
+          fill="none"
+          stroke={strokeColor}
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          transform="rotate(-90 22 22)"
+        />
+      </svg>
+    </div>
+  );
 }
 
 function Chevron({ direction }: { direction: "left" | "right" }) {
@@ -323,28 +397,47 @@ export function App({ store, platform }: AppProps) {
 
   const activeMenu = MENU_ITEMS.find((item) => item.id === activeMenuId) ?? MENU_ITEMS[0];
   const themeLabel = THEME_LABELS[theme] ?? theme;
+  const passRatePct = runs ? overallPassRateValue(runs) : null;
+  const totalTasksCount = runs ? runs.reduce((sum, run) => sum + run.totalTasks, 0) : 0;
+  const passedTasksCount = runs ? runs.reduce((sum, run) => sum + run.passed, 0) : 0;
+  const latestRun = runs?.[0] ?? null;
+  const checksTotal = systemStatus?.checks.length ?? 0;
+  const checksOk = systemStatus?.checks.filter((check) => check.state === "ok").length ?? 0;
+  const checksReadyPct = checksTotal > 0 ? Math.round((checksOk / checksTotal) * 100) : 0;
 
   return (
     <main className={collapsed ? "app is-collapsed" : "app"}>
       <header className="topbar">
-        <div className="topbar-brand">
-          <span className="brand-mark">D</span>
-          <div className="topbar-text">
-            <span className="topbar-title">dsh-benchmark</span>
-            <span className="topbar-description">
-              DeepSeek Harness 以及 dsh-ops、dsh-live-compact 等插件的跨平台测试解决方案
+        <div className="topbar-left">
+          <div className="topbar-brand">
+            <span className="brand-mark">
+              <BrandLogo />
             </span>
+            <div className="topbar-text">
+              <span className="topbar-title">dsh-benchmark</span>
+              <span className="topbar-description">
+                DeepSeek Harness 跨平台评测控制台
+              </span>
+            </div>
           </div>
-        </div>
-      </header>
 
-      <div className="statusbar">
-        <nav className="breadcrumb" aria-label="面包屑">
-          <span className="breadcrumb-root">首页</span>
-          <span className="breadcrumb-separator">/</span>
-          <span className="breadcrumb-current">{activeMenu.label}</span>
-        </nav>
+          <span className="topbar-divider" aria-hidden="true" />
+
+          <nav className="breadcrumb" aria-label="面包屑">
+            <span className="breadcrumb-root">首页</span>
+            <span className="breadcrumb-separator">/</span>
+            <span className="breadcrumb-current">{activeMenu.label}</span>
+          </nav>
+        </div>
+
         <div className="status-items">
+          {systemStatus ? (
+            <span className="status-chip is-local">
+              <span className="status-dot is-online" />
+              {PLATFORM_LABELS[systemStatus.platform] ?? systemStatus.platform} ·{" "}
+              {ARCH_LABELS[systemStatus.arch] ?? systemStatus.arch}
+            </span>
+          ) : null}
           <span className="status-chip">
             <span className="status-dot" />
             macOS Worker · 未连接
@@ -354,7 +447,7 @@ export function App({ store, platform }: AppProps) {
             Linux Worker · 未连接
           </span>
         </div>
-      </div>
+      </header>
 
       <aside className="sidebar">
         <nav className="menu" aria-label="主菜单">
@@ -402,105 +495,203 @@ export function App({ store, platform }: AppProps) {
 
       <section className="content" aria-label="内容区">
         <div className="page" hidden={activeMenuId !== "overview"}>
-          <div className="overview">
-            <section className="check-card" aria-label="系统测试状态">
-              <header className="check-card-header">
-                <div>
-                  <h2>系统测试状态</h2>
-                  <p className="check-card-subtitle">检测本机测试环境与相关工具链</p>
+          <div className="overview-page">
+            <div className="kpi-grid" aria-label="关键指标概览">
+              <article className="kpi-card">
+                <div className="kpi-card-row">
+                  <div>
+                    <span className="kpi-label">总体通过率</span>
+                    <div className="kpi-value">
+                      {passRatePct === null ? "—" : `${passRatePct}%`}
+                    </div>
+                  </div>
+                  <PassRateRing percent={passRatePct} />
                 </div>
-                <button
-                  className="ghost-button"
-                  onClick={() => void checkSystem()}
-                  disabled={checking}
-                >
-                  {checking ? "检测中…" : "重新检测"}
-                </button>
-              </header>
+                <p className="kpi-sub">
+                  {runsUnsupported
+                    ? "需桌面宿主读取"
+                    : totalTasksCount > 0
+                      ? `${passedTasksCount} / ${totalTasksCount} 任务通过`
+                      : "等待首次基准运行"}
+                </p>
+              </article>
 
-              {statusError ? <p className="check-error">检测失败：{statusError}</p> : null}
-
-              {systemStatus ? (
-                <>
-                  <p className="check-meta">
-                    系统：{systemStatus.osVersion ??
-                      PLATFORM_LABELS[systemStatus.platform] ??
-                      systemStatus.platform}{" "}
-                    · {ARCH_LABELS[systemStatus.arch] ?? systemStatus.arch}
-                  </p>
-                  <ul className="check-list">
-                    {systemStatus.checks.map((check) => (
-                      <li key={check.id} className="check-row" title={check.detail ?? undefined}>
-                        <span className={`check-dot is-${check.state}`} />
-                        <span className="check-name">{check.name}</span>
-                        <span
-                          className={
-                            check.state === "missing" ? "check-result is-missing" : "check-result"
-                          }
-                        >
-                          {check.state === "ok"
-                            ? (check.version ?? "已安装")
-                            : check.state === "missing"
-                              ? "未安装"
-                              : "无法检测"}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              ) : checking ? (
-                <p className="check-meta">正在检测…</p>
-              ) : null}
-            </section>
-
-            <section className="check-card" aria-label="最近运行">
-              <header className="check-card-header">
-                <div>
-                  <h2>最近运行</h2>
-                  <p className="check-card-subtitle">基准运行历史与总体通过率</p>
+              <article className="kpi-card">
+                <span className="kpi-label">累计运行</span>
+                <div className="kpi-value">
+                  {runsUnsupported ? "—" : runs ? runs.length : "…"}
                 </div>
-                <button
-                  className="ghost-button"
-                  onClick={() => void loadRuns()}
-                  disabled={runsChecking}
-                >
-                  {runsChecking ? "刷新中…" : "刷新"}
-                </button>
-              </header>
+                <p className="kpi-sub">
+                  {runsUnsupported
+                    ? "浏览器预览模式"
+                    : runs && runs.length > 0
+                      ? `涵盖 ${totalTasksCount} 次任务执行`
+                      : "暂无历史记录"}
+                </p>
+              </article>
 
-              {runsUnsupported ? (
-                <p className="check-meta">浏览器预览不读取运行历史；请使用 Tauri 桌面宿主。</p>
-              ) : runsError ? (
-                <p className="check-error">加载失败：{runsError}</p>
-              ) : null}
+              <article className="kpi-card">
+                <span className="kpi-label">工具链就绪</span>
+                <div className="kpi-value">
+                  {systemStatus ? `${checksOk} / ${checksTotal}` : checking ? "…" : "—"}
+                </div>
+                <div className="kpi-bar" aria-hidden="true">
+                  <span className="kpi-bar-fill" style={{ width: `${checksReadyPct}%` }} />
+                </div>
+                <p className="kpi-sub">
+                  {systemStatus
+                    ? `${checksReadyPct}% 本机探针通过`
+                    : "正在扫描运行环境"}
+                </p>
+              </article>
 
-              {runs && !runsUnsupported ? (
-                runs.length === 0 ? (
-                  <p className="check-meta">
-                    暂无运行记录。启动一次基准后，这里会显示历史与通过率。
-                  </p>
-                ) : (
+              <article className="kpi-card">
+                <div className="kpi-card-row">
+                  <span className="kpi-label">最近运行</span>
+                  {latestRun ? (
+                    <span className={`bench-status is-${latestRun.status}`}>
+                      {RUN_STATUS_LABELS[latestRun.status] ?? latestRun.status}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="kpi-value is-compact">
+                  {latestRun
+                    ? formatElapsed(latestRun.elapsedMs)
+                    : runsUnsupported
+                      ? "预览模式"
+                      : "待命"}
+                </div>
+                <div className="kpi-footer-action">
+                  <span className="kpi-sub">
+                    {latestRun ? (latestRun.preset ?? latestRun.id) : "随时可发起评测"}
+                  </span>
+                  <button
+                    type="button"
+                    className="kpi-link-button"
+                    onClick={() => setActiveMenuId("benchmarks")}
+                  >
+                    前往测试运行 →
+                  </button>
+                </div>
+              </article>
+            </div>
+
+            <div className="overview-grid">
+              <section className="check-card" aria-label="系统测试状态">
+                <header className="check-card-header">
+                  <div>
+                    <h2>系统测试状态</h2>
+                    <p className="check-card-subtitle">检测本机测试环境与相关工具链</p>
+                  </div>
+                  <button
+                    className="ghost-button"
+                    onClick={() => void checkSystem()}
+                    disabled={checking}
+                  >
+                    {checking ? "检测中…" : "重新检测"}
+                  </button>
+                </header>
+
+                {statusError ? <p className="check-error">检测失败：{statusError}</p> : null}
+
+                {systemStatus ? (
                   <>
                     <p className="check-meta">
-                      共 {runs.length} 次运行 · 总通过率 {overallPassRate(runs)}
+                      系统：{systemStatus.osVersion ??
+                        PLATFORM_LABELS[systemStatus.platform] ??
+                        systemStatus.platform}{" "}
+                      · {ARCH_LABELS[systemStatus.arch] ?? systemStatus.arch}
                     </p>
-                    <ul className="check-list">
-                      {runs.slice(0, 5).map((run) => (
-                        <li key={run.id} className="check-row">
-                          <span className={`bench-status is-${run.status}`}>
-                            {RUN_STATUS_LABELS[run.status] ?? run.status}
-                          </span>
-                          <span className="check-name">{run.preset ?? run.id}</span>
-                          <span className="check-result">
-                            {run.passed}/{run.totalTasks} 通过 · {formatElapsed(run.elapsedMs)}
+                    <ul className="probe-grid">
+                      {systemStatus.checks.map((check) => (
+                        <li key={check.id} className={`probe-tile is-${check.state}`} title={check.detail ?? undefined}>
+                          <div className="probe-tile-top">
+                            <span className={`check-dot is-${check.state}`} />
+                            <span className="probe-name">{check.name}</span>
+                          </div>
+                          <span
+                            className={
+                              check.state === "missing" ? "probe-version is-missing" : "probe-version"
+                            }
+                          >
+                            {check.state === "ok"
+                              ? (check.version ?? "已安装")
+                              : check.state === "missing"
+                                ? "未安装"
+                                : "无法检测"}
                           </span>
                         </li>
                       ))}
                     </ul>
                   </>
-                )
-              ) : null}
-            </section>
+                ) : checking ? (
+                  <p className="check-meta">正在检测…</p>
+                ) : null}
+              </section>
+
+              <section className="check-card" aria-label="最近运行">
+                <header className="check-card-header">
+                  <div>
+                    <h2>最近运行</h2>
+                    <p className="check-card-subtitle">基准运行历史与总体通过率</p>
+                  </div>
+                  <button
+                    className="ghost-button"
+                    onClick={() => void loadRuns()}
+                    disabled={runsChecking}
+                  >
+                    {runsChecking ? "刷新中…" : "刷新"}
+                  </button>
+                </header>
+
+                {runsUnsupported ? (
+                  <p className="check-meta">浏览器预览不读取运行历史；请使用 Tauri 桌面宿主。</p>
+                ) : runsError ? (
+                  <p className="check-error">加载失败：{runsError}</p>
+                ) : null}
+
+                {runs && !runsUnsupported ? (
+                  runs.length === 0 ? (
+                    <p className="check-meta">
+                      暂无运行记录。启动一次基准后，这里会显示历史与通过率。
+                    </p>
+                  ) : (
+                    <>
+                      <p className="check-meta">
+                        共 {runs.length} 次运行 · 总通过率 {passRatePct === null ? "—" : `${passRatePct}%`}
+                      </p>
+                      <ul className="recent-run-list">
+                        {runs.slice(0, 5).map((run) => {
+                          const rate =
+                            run.totalTasks > 0
+                              ? Math.round((run.passed / run.totalTasks) * 100)
+                              : 0;
+                          return (
+                            <li key={run.id} className="recent-run-row">
+                              <span className={`bench-status is-${run.status}`}>
+                                {RUN_STATUS_LABELS[run.status] ?? run.status}
+                              </span>
+                              <div className="recent-run-info">
+                                <span className="recent-run-title">{run.preset ?? run.id}</span>
+                                <div className="recent-run-bar" aria-hidden="true">
+                                  <span style={{ width: `${rate}%` }} />
+                                </div>
+                              </div>
+                              <span className="recent-run-stats">
+                                {run.passed}/{run.totalTasks}
+                              </span>
+                              <span className="recent-run-elapsed">
+                                {formatElapsed(run.elapsedMs)}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </>
+                  )
+                ) : null}
+              </section>
+            </div>
           </div>
         </div>
 

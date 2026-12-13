@@ -102,6 +102,14 @@ function taskClass(task: BenchmarkTask): string {
   if (task.cancelled) return "is-cancel";
   return task.ok ? "is-pass" : "is-fail";
 }
+
+function eventKindTone(kind: string): string {
+  const lower = kind.toLowerCase();
+  if (lower.includes("error") || lower.includes("fail")) return "is-error";
+  if (lower.includes("done") || lower.includes("complete") || lower.includes("pass")) return "is-done";
+  if (lower.includes("start")) return "is-start";
+  return "";
+}
 interface ArtifactPreviewProps {
   platform: Platform;
   runId: string;
@@ -769,14 +777,33 @@ export function BenchmarksPage({ platform }: BenchmarksPageProps) {
           </header>
 
           {selected ? (
-            <div className="bench-summary">
-              <div><span>状态</span><strong>{statusLabel(selected.status)}</strong></div>
-              <div><span>模型</span><strong>{selected.model ?? "—"}</strong></div>
-              <div><span>预设</span><strong>{selected.preset ?? "—"}</strong></div>
-              <div><span>通过</span><strong>{selected.passed}/{selected.totalTasks}</strong></div>
-              <div><span>耗时</span><strong>{formatDuration(selected.elapsedMs)}</strong></div>
-              <div><span>DSH</span><strong>{selected.appVersion ?? "—"}</strong></div>
-            </div>
+            <>
+              <div className="bench-summary">
+                <div><span>状态</span><strong>{statusLabel(selected.status)}</strong></div>
+                <div><span>模型</span><strong>{selected.model ?? "—"}</strong></div>
+                <div><span>预设</span><strong>{selected.preset ?? "—"}</strong></div>
+                <div><span>通过</span><strong>{selected.passed}/{selected.totalTasks}</strong></div>
+                <div><span>耗时</span><strong>{formatDuration(selected.elapsedMs)}</strong></div>
+                <div><span>DSH</span><strong>{selected.appVersion ?? "—"}</strong></div>
+              </div>
+              {selected.totalTasks > 0 ? (
+                <div className="bench-progress-wrap" aria-label="任务通过进度">
+                  <div className="bench-progress-bar">
+                    <span
+                      className="bench-progress-pass"
+                      style={{ width: `${(selected.passed / selected.totalTasks) * 100}%` }}
+                    />
+                    <span
+                      className="bench-progress-fail"
+                      style={{ width: `${(selected.failed / selected.totalTasks) * 100}%` }}
+                    />
+                  </div>
+                  <span className="bench-progress-label">
+                    {Math.round((selected.passed / selected.totalTasks) * 100)}% 通过
+                  </span>
+                </div>
+              ) : null}
+            </>
           ) : null}
 
           {exportMessage ? <p className="save-status">{exportMessage}</p> : null}
@@ -873,14 +900,19 @@ export function BenchmarksPage({ platform }: BenchmarksPageProps) {
                 {allEventsActive ? "，完整历史" : "，最近 200 条"}）
               </summary>
               <ul>
-                {parsedEvents.map((event, index) => (
-                  <li key={`${event.kind}-${index}`}>
-                    <span className="bench-event-time">{formatTime(event.at ?? null)}</span>
-                    <span className="bench-event-kind">{event.kind}</span>
-                    {event.taskId ? <span className="bench-event-task">{event.taskId}</span> : null}
-                    {event.detail ? <span className="bench-event-detail">{event.detail}</span> : null}
-                  </li>
-                ))}
+                {parsedEvents.map((event, index) => {
+                  const tone = eventKindTone(event.kind);
+                  return (
+                    <li key={`${event.kind}-${index}`}>
+                      <span className="bench-event-time">{formatTime(event.at ?? null)}</span>
+                      <span className={tone ? `bench-event-kind ${tone}` : "bench-event-kind"}>
+                        {event.kind}
+                      </span>
+                      {event.taskId ? <span className="bench-event-task">{event.taskId}</span> : null}
+                      {event.detail ? <span className="bench-event-detail">{event.detail}</span> : null}
+                    </li>
+                  );
+                })}
               </ul>
               {selected ? (
                 <div className="bench-inline-actions">

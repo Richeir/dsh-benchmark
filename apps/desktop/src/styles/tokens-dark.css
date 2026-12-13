@@ -1,41 +1,47 @@
-/* Graphite dark tokens — mirrored from the omp GUI theme (theme-dark.css). */
+/* Obsidian Telemetry Studio dark tokens. */
 
 :root {
   color-scheme: dark;
-  --bg: #1f1f1f;
-  --panel: #262626;
-  --panel-strong: #2c2c2c;
-  --sidebar-bg: #181818;
-  --border: #333333;
-  --border-muted: #2a2a2a;
-  --border-strong: #4a4a4a;
-  --text: #ececec;
-  --text-secondary: #c5c5c5;
-  --muted: #a8a8a8;
-  --dim: #9b9b9b;
-  --accent: #5aa9ff;
-  --accent-bright: #8cc4ff;
-  --accent-dim: rgba(90, 169, 255, 0.14);
-  --success: #6fcf97;
-  --success-dim: rgba(111, 207, 151, 0.1);
-  --danger: #f38b82;
-  --danger-dim: rgba(243, 139, 130, 0.1);
-  --warning: #e8b75f;
-  --code-bg: #181818;
-  --hover-bg: rgba(255, 255, 255, 0.05);
-  --selected-bg: rgba(255, 255, 255, 0.08);
-  --input-bg: #262626;
-  --input-border: #363636;
-  --input-focus-border: #4d4d4d;
-  --btn-primary-bg: #ececec;
-  --btn-primary-text: #171717;
-  --btn-danger-text: #171717;
-  --modal-bg: #252525;
-  --modal-border: #363636;
-  --overlay-bg: rgba(0, 0, 0, 0.5);
-  --selection-bg: rgba(90, 169, 255, 0.28);
-  --scrollbar-thumb: #454545;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
-  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.32);
-  --shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.48);
+  --bg: #0b0d12;
+  --panel: #131722;
+  --panel-strong: #191f2e;
+  --sidebar-bg: #0e1117;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-muted: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --canvas-glow:
+    radial-gradient(900px 380px at 22% -10%, rgba(79, 156, 255, 0.09), transparent 65%),
+    radial-gradient(640px 320px at 88% 0%, rgba(52, 211, 153, 0.05), transparent 60%);
+  --text: #f1f4f9;
+  --text-secondary: #cbd5e1;
+  --muted: #94a3b8;
+  --dim: #64748b;
+  --accent: #4f9cff;
+  --accent-bright: #7cc0ff;
+  --accent-glow: rgba(79, 156, 255, 0.22);
+  --accent-dim: rgba(79, 156, 255, 0.14);
+  --success: #34d399;
+  --success-dim: rgba(52, 211, 153, 0.14);
+  --danger: #f87171;
+  --danger-dim: rgba(248, 113, 113, 0.14);
+  --warning: #fbbf24;
+  --warning-dim: rgba(251, 191, 36, 0.14);
+  --code-bg: #0c0f16;
+  --hover-bg: rgba(255, 255, 255, 0.045);
+  --selected-bg: rgba(79, 156, 255, 0.12);
+  --input-bg: #0f131c;
+  --input-border: rgba(255, 255, 255, 0.1);
+  --input-focus-border: rgba(79, 156, 255, 0.55);
+  --btn-primary-bg: #4f9cff;
+  --btn-primary-text: #06101f;
+  --btn-danger-text: #1a0606;
+  --modal-bg: #151a26;
+  --modal-border: rgba(255, 255, 255, 0.12);
+  --overlay-bg: rgba(4, 6, 10, 0.68);
+  --selection-bg: rgba(79, 156, 255, 0.3);
+  --scrollbar-thumb: rgba(148, 163, 184, 0.28);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.48);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.65);
 }
