@@ -71,7 +71,7 @@ flowchart TB
   subgraph APP["应用核心：不依赖 Tauri"]
     CMD["crates/app-commands<br/>用例 + Host trait"]
     CORE["crates/app-core<br/>模型 / 配置持久化 / outbox / bench 持久化"]
-    DATA[("JSON 配置<br/>~/.dsh-benchmark")]
+    DATA[("JSON 配置<br/>~/.tranquillitatis-lab/dsh-benchmark")]
   end
 
   SUPER["crates/bench-runner<br/>进程 / Job Object / 事件 tail"]

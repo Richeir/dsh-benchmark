@@ -1,7 +1,8 @@
 //! JSON file persistence for application state.
 //!
 //! Everything used to live in SQLite now lives as small JSON documents under
-//! the user's home directory (`~/.dsh-benchmark` by default): settings,
+//! the user's home directory (`~/.tranquillitatis-lab/dsh-benchmark` by
+//! default): settings,
 //! workspace entries, test presets, benchmark run metadata, and an append-only
 //! change outbox (`changes.jsonl`) so other processes still notice writes.
 //!
@@ -30,7 +31,7 @@ pub fn default_config_root() -> Result<PathBuf> {
         .or_else(|| std::env::var_os("HOME"))
         .filter(|value| !value.as_os_str().is_empty())
         .ok_or_else(|| Error::Validation("home directory unavailable".to_string()))?;
-    Ok(PathBuf::from(home).join(".dsh-benchmark"))
+    Ok(PathBuf::from(home).join(".tranquillitatis-lab").join("dsh-benchmark"))
 }
 
 #[derive(Debug, thiserror::Error)]
