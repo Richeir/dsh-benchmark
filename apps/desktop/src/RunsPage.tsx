@@ -9,6 +9,9 @@ import type {
   BenchmarkRunEventsRes,
   BenchmarkTask,
 } from "@app/shared";
+import { RunCompareView } from "./RunCompareView";
+
+type RunsTab = "detail" | "compare";
 
 interface RunsPageProps {
   platform: Platform;
@@ -144,6 +147,8 @@ function ArtifactPreview({ platform, runId, taskId, kind, path, label }: Artifac
 
 export function RunsPage({ platform, focusRunId }: RunsPageProps) {
   const enabled = platform.capabilities.benchmark;
+  const [activeTab, setActiveTab] = useState<RunsTab>("detail");
+  const [compareIds, setCompareIds] = useState<string[]>([]);
   const [runs, setRuns] = useState<BenchmarkRun[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedRef = useRef<string | null>(null);
@@ -206,6 +211,11 @@ export function RunsPage({ platform, focusRunId }: RunsPageProps) {
     try {
       const list = await platform.rpc<BenchmarkRun[]>("benchmark_run_list");
       setRuns(list);
+      const validIds = new Set(list.map((run) => run.id));
+      setCompareIds((prev) => {
+        const pruned = prev.filter((id) => validIds.has(id));
+        return pruned.length === prev.length ? prev : pruned;
+      });
       const wanted = selectedRef.current;
       const next = list.some((run) => run.id === wanted) ? wanted : (list[0]?.id ?? null);
       selectedRef.current = next;
@@ -242,6 +252,7 @@ export function RunsPage({ platform, focusRunId }: RunsPageProps) {
     if (!enabled || !focusRunId) return;
     selectedRef.current = focusRunId;
     setSelectedId(focusRunId);
+    setActiveTab("detail");
     setAllEvents(null);
     setAllEventsRunId(null);
     void refresh();
@@ -375,6 +386,44 @@ export function RunsPage({ platform, focusRunId }: RunsPageProps) {
   const validCheckedIds = checkedIds.filter((id) => deletableIds.has(id));
   const allChecked = deletableIds.size > 0 && validCheckedIds.length === deletableIds.size;
 
+  function switchTab(nextTab: RunsTab) {
+    setActiveTab(nextTab);
+    if (nextTab === "compare") {
+      clearLongPressTimer();
+      setBatchMode(false);
+      setCheckedIds([]);
+      setLongPressRun(null);
+    }
+  }
+
+  function toggleCompareId(id: string) {
+    setCompareIds((prev) => {
+      if (prev.includes(id)) {
+        return prev.filter((item) => item !== id);
+      }
+      if (prev.length >= 4) return prev;
+      return [...prev, id];
+    });
+  }
+
+  function quickSelectRecentCompare() {
+    if (runs.length < 2) return;
+    // Older run first as baseline, newer run second as candidate when ordered newest-first.
+    const recent = runs.slice(0, 2);
+    setCompareIds([recent[1].id, recent[0].id]);
+  }
+
+  function setCompareBaseline(runId: string) {
+    setCompareIds((prev) => {
+      if (!prev.includes(runId)) return prev;
+      return [runId, ...prev.filter((id) => id !== runId)];
+    });
+  }
+
+  function removeCompareRun(runId: string) {
+    setCompareIds((prev) => prev.filter((id) => id !== runId));
+  }
+
   function toggleBatchMode() {
     clearLongPressTimer();
     setBatchMode((prev) => !prev);
@@ -392,7 +441,7 @@ export function RunsPage({ platform, focusRunId }: RunsPageProps) {
   }
 
   function handleItemPointerDown(event: ReactPointerEvent<HTMLButtonElement>, run: BenchmarkRun) {
-    if (batchMode || event.button !== 0) return;
+    if (activeTab === "compare" || batchMode || event.button !== 0) return;
     longPressTriggeredRef.current = false;
     clearLongPressTimer();
     longPressOriginRef.current = { x: event.clientX, y: event.clientY };
@@ -423,13 +472,36 @@ export function RunsPage({ platform, focusRunId }: RunsPageProps) {
     ? confirmTargetRun.taskIds.join(" · ") || confirmTargetRun.id
     : confirmDeleteIds?.[0] ?? "";
 
+  const isCompareTab = activeTab === "compare";
+  const showCheckbox = isCompareTab || batchMode;
+
   return (
     <section className="bench-workbench">
       <header className="bench-header">
         <div className="settings-header">
           <h2>运行记录</h2>
-          <p>实时追踪任务执行、查看判卷明细、预览产物与导出 Session。</p>
+          <p>实时追踪任务执行、查看判卷明细、预览产物、导出 Session 与多版本结果对比。</p>
         </div>
+
+        <nav className="bench-tabs" aria-label="运行记录视图">
+          <button
+            type="button"
+            className={activeTab === "detail" ? "bench-tab is-active" : "bench-tab"}
+            onClick={() => switchTab("detail")}
+          >
+            运行详情
+          </button>
+          <button
+            type="button"
+            className={activeTab === "compare" ? "bench-tab is-active" : "bench-tab"}
+            onClick={() => switchTab("compare")}
+          >
+            结果对比
+            {compareIds.length > 0 ? (
+              <span className="bench-tab-badge">{compareIds.length}</span>
+            ) : null}
+          </button>
+        </nav>
       </header>
 
       <div className="bench-runs-layout">
@@ -438,25 +510,40 @@ export function RunsPage({ platform, focusRunId }: RunsPageProps) {
             <div>
               <h3>运行历史</h3>
               <p className="check-card-subtitle">
-                {runs.length > 0 ? `${runs.length} 条记录 · 长按单条可删除` : "0 条记录"}
+                {isCompareTab
+                  ? `勾选 2～4 条记录对比 · 已选 ${compareIds.length}/4`
+                  : runs.length > 0
+                    ? `${runs.length} 条记录 · 长按单条可删除`
+                    : "0 条记录"}
               </p>
             </div>
             <div className="bench-inline-actions">
-              <button
-                type="button"
-                className="ghost-button"
-                onClick={toggleBatchMode}
-                disabled={!batchMode && runs.length === 0}
-              >
-                {batchMode ? "取消批量" : "批量删除"}
-              </button>
+              {isCompareTab ? (
+                <button
+                  type="button"
+                  className="ghost-button"
+                  onClick={quickSelectRecentCompare}
+                  disabled={runs.length < 2}
+                >
+                  最近 2 条
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="ghost-button"
+                  onClick={toggleBatchMode}
+                  disabled={!batchMode && runs.length === 0}
+                >
+                  {batchMode ? "取消批量" : "批量删除"}
+                </button>
+              )}
               <button type="button" className="ghost-button" onClick={() => void refresh()}>
                 刷新
               </button>
             </div>
           </header>
           {loadError ? <p className="bench-error">{loadError}</p> : null}
-          {batchMode ? (
+          {!isCompareTab && batchMode ? (
             <div className="bench-batch-bar">
               <div className="bench-inline-actions">
                 <button
@@ -482,11 +569,16 @@ export function RunsPage({ platform, focusRunId }: RunsPageProps) {
           <ul className="bench-run-list">
             {runs.map((run) => {
               const isRunning = run.status === "running";
-              const isChecked = batchMode && validCheckedIds.includes(run.id);
+              const compareIndex = compareIds.indexOf(run.id);
+              const isCompared = isCompareTab && compareIndex >= 0;
+              const isChecked = isCompareTab ? isCompared : batchMode && validCheckedIds.includes(run.id);
+              const isDisabled = isCompareTab
+                ? !isCompared && compareIds.length >= 4
+                : batchMode && isRunning;
               const itemClassName = [
                 "bench-run-item",
-                !batchMode && run.id === selectedId ? "is-active" : "",
-                batchMode ? "is-batch" : "",
+                !showCheckbox && run.id === selectedId ? "is-active" : "",
+                showCheckbox ? "is-batch" : "",
                 isChecked ? "is-checked" : "",
               ]
                 .filter(Boolean)
@@ -496,15 +588,25 @@ export function RunsPage({ platform, focusRunId }: RunsPageProps) {
                   <button
                     type="button"
                     className={itemClassName}
-                    disabled={batchMode && isRunning}
-                    aria-pressed={batchMode ? isChecked : undefined}
-                    title={batchMode && isRunning ? "运行中的任务请先取消后再删除" : undefined}
+                    disabled={isDisabled}
+                    aria-pressed={showCheckbox ? isChecked : undefined}
+                    title={
+                      isCompareTab && isDisabled
+                        ? "最多同时对比 4 条记录"
+                        : !isCompareTab && batchMode && isRunning
+                          ? "运行中的任务请先取消后再删除"
+                          : undefined
+                    }
                     onPointerDown={(event) => handleItemPointerDown(event, run)}
                     onPointerMove={handleItemPointerMove}
                     onPointerUp={clearLongPressTimer}
                     onPointerLeave={clearLongPressTimer}
                     onPointerCancel={clearLongPressTimer}
                     onClick={() => {
+                      if (isCompareTab) {
+                        toggleCompareId(run.id);
+                        return;
+                      }
                       if (batchMode) {
                         toggleChecked(run.id);
                         return;
@@ -516,7 +618,7 @@ export function RunsPage({ platform, focusRunId }: RunsPageProps) {
                       selectRun(run.id);
                     }}
                   >
-                    {batchMode ? (
+                    {showCheckbox ? (
                       <span
                         className={isChecked ? "bench-run-check is-checked" : "bench-run-check"}
                         aria-hidden="true"
@@ -531,7 +633,14 @@ export function RunsPage({ platform, focusRunId }: RunsPageProps) {
                         {run.model ?? "模型未知"} · {run.preset ?? "默认预设"} · {run.passed}/{run.totalTasks} · {formatDuration(run.elapsedMs)}
                       </span>
                     </span>
-                    <span className="bench-run-time">{formatTime(run.startedAt)}</span>
+                    <span className="bench-run-aside">
+                      {isCompared ? (
+                        <span className={compareIndex === 0 ? "bench-run-order-badge is-baseline" : "bench-run-order-badge"}>
+                          {compareIndex === 0 ? "基线" : `#${compareIndex + 1}`}
+                        </span>
+                      ) : null}
+                      <span className="bench-run-time">{formatTime(run.startedAt)}</span>
+                    </span>
                   </button>
                 </li>
               );
@@ -540,6 +649,17 @@ export function RunsPage({ platform, focusRunId }: RunsPageProps) {
           </ul>
         </div>
 
+        {isCompareTab ? (
+          <RunCompareView
+            platform={platform}
+            runs={runs}
+            compareIds={compareIds}
+            onSetBaseline={setCompareBaseline}
+            onRemoveRun={removeCompareRun}
+            onQuickSelectRecent={quickSelectRecentCompare}
+            onClearCompare={() => setCompareIds([])}
+          />
+        ) : (
         <div className="check-card bench-card bench-detail">
           <header className="check-card-header">
             <div>
@@ -743,6 +863,7 @@ export function RunsPage({ platform, focusRunId }: RunsPageProps) {
             </details>
           ) : null}
         </div>
+        )}
       </div>
 
       {longPressRun ? (
