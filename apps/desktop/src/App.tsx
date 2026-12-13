@@ -3,11 +3,13 @@ import type { ModelStore } from "@app/model-store";
 import { RpcError, type Platform } from "@app/platform";
 import type { BenchmarkRun, Settings, SystemStatus } from "@app/shared";
 
+import { PerformanceSummary } from "./PerformancePage";
+
 const SettingsPage = lazy(() => import("./SettingsPage").then((m) => ({ default: m.SettingsPage })));
 const TestPresets = lazy(() => import("./TestPresets").then((m) => ({ default: m.TestPresets })));
 const BenchmarksPage = lazy(() => import("./BenchmarksPage").then((m) => ({ default: m.BenchmarksPage })));
 const PluginDiagnosticsPage = lazy(() => import("./PluginDiagnosticsPage").then((m) => ({ default: m.PluginDiagnosticsPage })));
-const PerformancePage = lazy(() => import("./PerformancePage").then((m) => ({ default: m.PerformancePage })));
+const RunsPage = lazy(() => import("./RunsPage").then((m) => ({ default: m.RunsPage })));
 
 interface AppProps {
   store: ModelStore;
@@ -316,13 +318,12 @@ export function App({ store, platform }: AppProps) {
   const theme: "dark" | "light" = state.settings?.theme === "light" ? "light" : "dark";
   const [collapsed, setCollapsed] = useState(false);
   const [activeMenuId, setActiveMenuId] = useState(MENU_ITEMS[0].id);
+  const [focusRunId, setFocusRunId] = useState<string | null>(null);
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const [checking, setChecking] = useState(true);
   const initialCheckStarted = useRef(false);
   const [runs, setRuns] = useState<BenchmarkRun[] | null>(null);
-  const [runsError, setRunsError] = useState<string | null>(null);
   const [runsUnsupported, setRunsUnsupported] = useState(false);
-  const [runsChecking, setRunsChecking] = useState(true);
   const initialRunsStarted = useRef(false);
 
   useEffect(() => {
@@ -347,19 +348,14 @@ export function App({ store, platform }: AppProps) {
   }, []);
 
   async function loadRuns() {
-    setRunsChecking(true);
-    setRunsError(null);
     setRunsUnsupported(false);
     try {
       setRuns(await platform.rpc<BenchmarkRun[]>("benchmark_run_list"));
     } catch (cause) {
       if (cause instanceof RpcError && cause.code === "unsupported") {
         setRunsUnsupported(true);
-      } else {
-        setRunsError(String(cause));
       }
     }
-    setRunsChecking(false);
   }
 
   useEffect(() => {
@@ -577,68 +573,7 @@ export function App({ store, platform }: AppProps) {
             </div>
 
             <div className="overview-main">
-              <section className="check-card" aria-label="最近运行">
-                <header className="check-card-header">
-                  <div>
-                    <h2>最近运行</h2>
-                    <p className="check-card-subtitle">基准运行历史与总体通过率</p>
-                  </div>
-                  <button
-                    className="ghost-button"
-                    onClick={() => void loadRuns()}
-                    disabled={runsChecking}
-                  >
-                    {runsChecking ? "刷新中…" : "刷新"}
-                  </button>
-                </header>
-
-                {runsUnsupported ? (
-                  <p className="check-meta">浏览器预览不读取运行历史；请使用 Tauri 桌面宿主。</p>
-                ) : runsError ? (
-                  <p className="check-error">加载失败：{runsError}</p>
-                ) : null}
-
-                {runs && !runsUnsupported ? (
-                  runs.length === 0 ? (
-                    <p className="check-meta">
-                      暂无运行记录。启动一次基准后，这里会显示历史与通过率。
-                    </p>
-                  ) : (
-                    <>
-                      <p className="check-meta">
-                        共 {runs.length} 次运行 · 总通过率 {passRatePct === null ? "—" : `${passRatePct}%`}
-                      </p>
-                      <ul className="recent-run-list">
-                        {runs.slice(0, 5).map((run) => {
-                          const rate =
-                            run.totalTasks > 0
-                              ? Math.round((run.passed / run.totalTasks) * 100)
-                              : 0;
-                          return (
-                            <li key={run.id} className="recent-run-row">
-                              <span className={`bench-status is-${run.status}`}>
-                                {RUN_STATUS_LABELS[run.status] ?? run.status}
-                              </span>
-                              <div className="recent-run-info">
-                                <span className="recent-run-title">{run.preset ?? run.id}</span>
-                                <div className="recent-run-bar" aria-hidden="true">
-                                  <span style={{ width: `${rate}%` }} />
-                                </div>
-                              </div>
-                              <span className="recent-run-stats">
-                                {run.passed}/{run.totalTasks}
-                              </span>
-                              <span className="recent-run-elapsed">
-                                {formatElapsed(run.elapsedMs)}
-                              </span>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </>
-                  )
-                ) : null}
-              </section>
+              <PerformanceSummary platform={platform} />
             </div>
           </div>
         </div>
@@ -651,7 +586,13 @@ export function App({ store, platform }: AppProps) {
 
         <div className="page" hidden={activeMenuId !== "benchmarks"}>
           <Suspense fallback={<p className="page-placeholder">加载中…</p>}>
-            <BenchmarksPage platform={platform} />
+            <BenchmarksPage
+              platform={platform}
+              onRunStarted={(runId) => {
+                setFocusRunId(runId);
+                setActiveMenuId("perf");
+              }}
+            />
           </Suspense>
         </div>
 
@@ -663,7 +604,7 @@ export function App({ store, platform }: AppProps) {
 
         <div className="page" hidden={activeMenuId !== "perf"}>
           <Suspense fallback={<p className="page-placeholder">加载中…</p>}>
-            <PerformancePage platform={platform} />
+            <RunsPage platform={platform} focusRunId={focusRunId} />
           </Suspense>
         </div>
 

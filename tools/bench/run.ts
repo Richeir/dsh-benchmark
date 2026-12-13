@@ -288,7 +288,13 @@ task verdict is strict, and the summary reports the pass@N fraction.
     .replace(/[^A-Za-z0-9._-]/g, "-");
   const rootDir = path.resolve(values.root ?? path.join(repoRoot, "target", "bench-desktop"));
   const sweepDir = path.join(rootDir, name);
-  if (fs.existsSync(sweepDir)) throw new Error(`artifact directory already exists: ${sweepDir}`);
+  if (fs.existsSync(sweepDir)) {
+    const entries = fs.readdirSync(sweepDir);
+    const hasUnexpected = entries.some((entry) => entry !== "runner.log");
+    if (hasUnexpected) {
+      throw new Error(`artifact directory already exists: ${sweepDir}`);
+    }
+  }
   const eventsPath = path.resolve(values.events ?? path.join(sweepDir, "events.ndjson"));
   const sourceHome = path.resolve(values["source-home"] ?? process.env.DSH_HOME ?? path.join(os.homedir(), ".dsh"));
   const port = values.port === undefined ? 9240 : Number(values.port);

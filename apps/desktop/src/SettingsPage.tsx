@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import type { Platform } from "@app/platform";
-import type { DatabaseInfo, Settings } from "@app/shared";
+import { RpcError, type Platform } from "@app/platform";
+import type { BenchmarkSettings, DatabaseInfo, Settings } from "@app/shared";
 
 interface SettingsPageProps {
   platform: Platform;
 }
 
 type SourceField = "dshInstallDir" | "dshOpsSourceDir" | "dshLiveCompactSourceDir";
+type PickField = SourceField | "artifactRoot";
 
 interface SourceSelection {
   field: SourceField;
@@ -21,6 +22,16 @@ const DEFAULT_SETTINGS: Settings = {
   dshInstallDir: null,
   dshOpsSourceDir: null,
   dshLiveCompactSourceDir: null,
+};
+
+const DEFAULT_BENCH_SETTINGS: BenchmarkSettings = {
+  sourceHome: null,
+  dshExe: null,
+  runnerPath: null,
+  artifactRoot: null,
+  defaultPreset: null,
+  defaultTimeoutMs: null,
+  retainRuns: 10,
 };
 
 const INSTALL_DIR_SELECTION: SourceSelection = {
@@ -49,7 +60,7 @@ const SOURCE_SELECTIONS: readonly SourceSelection[] = [
 ];
 
 interface PickResult {
-  field: SourceField;
+  field: PickField;
   text: string;
   error: boolean;
 }
@@ -57,11 +68,12 @@ interface PickResult {
 export function SettingsPage({ platform }: SettingsPageProps) {
   const [info, setInfo] = useState<DatabaseInfo | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [benchSettings, setBenchSettings] = useState<BenchmarkSettings | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const [openMessage, setOpenMessage] = useState<string | null>(null);
   const [openError, setOpenError] = useState(false);
-  const [picking, setPicking] = useState<SourceField | null>(null);
+  const [picking, setPicking] = useState<PickField | null>(null);
   const [pickResult, setPickResult] = useState<PickResult | null>(null);
 
   useEffect(() => {
@@ -83,6 +95,17 @@ export function SettingsPage({ platform }: SettingsPageProps) {
       })
       .catch((cause) => {
         if (active) setLoadError(String(cause));
+      });
+
+    platform
+      .rpc<BenchmarkSettings>("benchmark_settings_get")
+      .then((result) => {
+        if (active) setBenchSettings(result);
+      })
+      .catch((cause) => {
+        if (active && !(cause instanceof RpcError && cause.code === "unsupported")) {
+          setLoadError(String(cause));
+        }
       });
 
     return () => {
@@ -166,9 +189,74 @@ export function SettingsPage({ platform }: SettingsPageProps) {
     }
   }
 
+  async function pickArtifactRoot() {
+    if (picking) return;
+
+    setPicking("artifactRoot");
+    setPickResult(null);
+
+    try {
+      const picked = await platform.rpc<string | null>("pick_directory", {
+        title: "选择 Benchmark 产物根目录",
+      });
+      if (!picked) {
+        setPickResult({ field: "artifactRoot", text: "已取消选择", error: false });
+        return;
+      }
+
+      const next: BenchmarkSettings = {
+        ...(benchSettings ?? DEFAULT_BENCH_SETTINGS),
+        artifactRoot: picked,
+      };
+      const saved = await platform.rpc<BenchmarkSettings>("benchmark_settings_set", {
+        settings: next,
+      });
+      setBenchSettings(saved);
+      setPickResult({ field: "artifactRoot", text: "已保存", error: false });
+    } catch (cause) {
+      setPickResult({
+        field: "artifactRoot",
+        text: `选择失败：${String(cause)}`,
+        error: true,
+      });
+    } finally {
+      setPicking(null);
+    }
+  }
+
+  async function clearArtifactRoot() {
+    if (picking) return;
+
+    setPicking("artifactRoot");
+    setPickResult(null);
+
+    try {
+      const next: BenchmarkSettings = {
+        ...(benchSettings ?? DEFAULT_BENCH_SETTINGS),
+        artifactRoot: null,
+      };
+      const saved = await platform.rpc<BenchmarkSettings>("benchmark_settings_set", {
+        settings: next,
+      });
+      setBenchSettings(saved);
+      setPickResult({ field: "artifactRoot", text: "已清除，恢复默认目录", error: false });
+    } catch (cause) {
+      setPickResult({
+        field: "artifactRoot",
+        text: `清除失败：${String(cause)}`,
+        error: true,
+      });
+    } finally {
+      setPicking(null);
+    }
+  }
+
   const installDirValue = settings?.dshInstallDir ?? null;
   const installDirBusy = picking === "dshInstallDir";
   const installDirResult = pickResult?.field === "dshInstallDir" ? pickResult : null;
+  const artifactRootValue = benchSettings?.artifactRoot ?? null;
+  const artifactRootBusy = picking === "artifactRoot";
+  const artifactRootResult = pickResult?.field === "artifactRoot" ? pickResult : null;
 
   return (
     <div className="settings-page settings-compact-page">
@@ -277,6 +365,51 @@ export function SettingsPage({ platform }: SettingsPageProps) {
 
       <section className="settings-card" aria-label="配置存储">
         <div className="settings-list">
+          <div className="settings-item">
+            <div className="settings-item-main">
+              <div className="settings-item-head">
+                <span className="settings-item-title">Benchmark 产物目录</span>
+                <span className="settings-item-desc">
+                  存放性能测试的工作区、日志与结果摘要；留空则使用默认 app data/bench/runs
+                </span>
+                {artifactRootResult ? (
+                  <span className={artifactRootResult.error ? "save-status is-error" : "save-status"}>
+                    {artifactRootResult.text}
+                  </span>
+                ) : null}
+              </div>
+              <div className="settings-item-value">
+                {artifactRootValue ? (
+                  <code className="settings-path" title={artifactRootValue}>
+                    {artifactRootValue}
+                  </code>
+                ) : (
+                  <span className="settings-muted">未设置（使用默认 app data/bench/runs）</span>
+                )}
+              </div>
+            </div>
+            <div className="settings-item-actions">
+              {artifactRootValue ? (
+                <button
+                  type="button"
+                  className="ghost-button settings-action-btn"
+                  onClick={() => void clearArtifactRoot()}
+                  disabled={picking !== null}
+                >
+                  清除
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="ghost-button settings-action-btn"
+                onClick={() => void pickArtifactRoot()}
+                disabled={picking !== null}
+              >
+                {artifactRootBusy ? "选择中…" : artifactRootValue ? "更换目录" : "选择目录"}
+              </button>
+            </div>
+          </div>
+
           <div className="settings-item">
             <div className="settings-item-main">
               <div className="settings-item-head">

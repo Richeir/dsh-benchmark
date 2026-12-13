@@ -12,10 +12,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
-            let app_dir = app
-                .path()
-                .app_data_dir()
-                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            let app_dir = match app.path().data_dir() {
+                Ok(base) => base.join("tranquillitatis-lab").join("dsh-benchmark"),
+                Err(_) => app
+                    .path()
+                    .app_data_dir()
+                    .map_err(|error| std::io::Error::other(error.to_string()))?,
+            };
             std::fs::create_dir_all(&app_dir)?;
 
             // The file-backed logger replaces the default stderr logging once
@@ -43,7 +46,7 @@ pub fn run() {
 
             app.manage(rpc::build_router());
 
-            let benchmark_root = app_dir.join("bench/runs");
+            let benchmark_root = app_dir.join("bench").join("runs");
             std::fs::create_dir_all(&benchmark_root)?;
             app.manage(bench::BenchmarkRoot(benchmark_root));
             let supervisor = bench_runner::Supervisor::from_env()

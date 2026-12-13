@@ -895,6 +895,10 @@ button {
   overflow-wrap: anywhere;
 }
 
+.confirm-checkbox {
+  margin-top: 14px;
+}
+
 .confirm-actions {
   display: flex;
   justify-content: flex-end;
@@ -2094,6 +2098,25 @@ button {
   line-height: 1.6;
 }
 
+.bench-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-muted);
+  border-radius: 10px;
+  background: var(--code-bg);
+}
+
+.bench-batch-count {
+  color: var(--muted);
+  font-size: var(--fs-xxs);
+  font-variant-numeric: tabular-nums;
+}
+
 .bench-run-list {
   display: flex;
   max-height: calc(100vh - 230px);
@@ -2117,9 +2140,15 @@ button {
   background: var(--code-bg);
   color: var(--text);
   text-align: left;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.bench-run-item:hover {
+.bench-run-item.is-batch {
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+}
+
+.bench-run-item:hover:not(:disabled) {
   border-color: var(--border-strong);
   background: var(--panel-strong);
 }
@@ -2128,6 +2157,36 @@ button {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, var(--panel));
   box-shadow: 0 0 0 1px var(--accent-dim);
+}
+
+.bench-run-item.is-checked {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+}
+
+.bench-run-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.bench-run-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--btn-primary-text);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.bench-run-check.is-checked {
+  border-color: var(--accent);
+  background: var(--accent);
 }
 
 .bench-status {
