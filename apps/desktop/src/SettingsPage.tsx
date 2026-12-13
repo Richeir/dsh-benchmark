@@ -6,7 +6,7 @@ interface SettingsPageProps {
   platform: Platform;
 }
 
-type SourceField = "dshOpsSourceDir" | "dshLiveCompactSourceDir";
+type SourceField = "dshInstallDir" | "dshOpsSourceDir" | "dshLiveCompactSourceDir";
 
 interface SourceSelection {
   field: SourceField;
@@ -18,8 +18,17 @@ interface SourceSelection {
 
 const DEFAULT_SETTINGS: Settings = {
   theme: "dark",
+  dshInstallDir: null,
   dshOpsSourceDir: null,
   dshLiveCompactSourceDir: null,
+};
+
+const INSTALL_DIR_SELECTION: SourceSelection = {
+  field: "dshInstallDir",
+  heading: "DeepSeek Harness 安装目录",
+  description: "用于定位桌面端自带 CLI 与可执行文件；留空则自动探测默认安装目录",
+  label: "DeepSeek Harness 安装目录",
+  title: "选择 DeepSeek Harness 安装目录",
 };
 
 const SOURCE_SELECTIONS: readonly SourceSelection[] = [
@@ -132,12 +141,88 @@ export function SettingsPage({ platform }: SettingsPageProps) {
     }
   }
 
+  async function clearSourceDir(field: SourceField) {
+    if (picking) return;
+
+    setPicking(field);
+    setPickResult(null);
+
+    try {
+      const next: Settings = {
+        ...(settings ?? DEFAULT_SETTINGS),
+        [field]: null,
+      };
+      const saved = await platform.rpc<Settings>("settings_set", { settings: next });
+      setSettings(saved);
+      setPickResult({ field, text: "已清除，恢复自动探测", error: false });
+    } catch (cause) {
+      setPickResult({
+        field,
+        text: `清除失败：${String(cause)}`,
+        error: true,
+      });
+    } finally {
+      setPicking(null);
+    }
+  }
+
+  const installDirValue = settings?.dshInstallDir ?? null;
+  const installDirBusy = picking === "dshInstallDir";
+  const installDirResult = pickResult?.field === "dshInstallDir" ? pickResult : null;
+
   return (
     <div className="settings-page settings-compact-page">
       <header className="settings-header">
         <h2>设置</h2>
-        <p>管理插件源码目录与本地配置存储。</p>
+        <p>管理 DeepSeek Harness 安装目录、插件源码目录与本地配置存储。</p>
       </header>
+
+      <section className="settings-card" aria-label="DeepSeek Harness 安装目录">
+        <div className="settings-list">
+          <div className="settings-item">
+            <div className="settings-item-main">
+              <div className="settings-item-head">
+                <span className="settings-item-title">{INSTALL_DIR_SELECTION.heading}</span>
+                <span className="settings-item-desc">{INSTALL_DIR_SELECTION.description}</span>
+                {installDirResult ? (
+                  <span className={installDirResult.error ? "save-status is-error" : "save-status"}>
+                    {installDirResult.text}
+                  </span>
+                ) : null}
+              </div>
+              <div className="settings-item-value">
+                {installDirValue ? (
+                  <code className="settings-path" title={installDirValue}>
+                    {installDirValue}
+                  </code>
+                ) : (
+                  <span className="settings-muted">未设置（自动探测默认安装目录）</span>
+                )}
+              </div>
+            </div>
+            <div className="settings-item-actions">
+              {installDirValue ? (
+                <button
+                  type="button"
+                  className="ghost-button settings-action-btn"
+                  onClick={() => void clearSourceDir("dshInstallDir")}
+                  disabled={picking !== null}
+                >
+                  清除
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="ghost-button settings-action-btn"
+                onClick={() => void pickSourceDir(INSTALL_DIR_SELECTION)}
+                disabled={picking !== null}
+              >
+                {installDirBusy ? "选择中…" : installDirValue ? "更换目录" : "选择目录"}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <section className="settings-card" aria-label="插件源码目录">
         <div className="settings-section-head">

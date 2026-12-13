@@ -2,10 +2,18 @@ import { useEffect, useState } from "react";
 import { RpcError, type Platform } from "@app/platform";
 import type {
   BenchmarkProfileInspect,
+  PluginBuildInstallRes,
   PluginDiagnostics,
   PluginStatus,
+  ProfilePluginStatus,
   SystemStatus,
 } from "@app/shared";
+
+interface PluginInstallOutcome {
+  ok: boolean;
+  summary: string;
+  output?: string;
+}
 
 interface PluginDiagnosticsPageProps {
   platform: Platform;
@@ -26,7 +34,21 @@ const ARCH_LABELS: Record<string, string> = {
   webview: "WebView",
 };
 
-const PROFILE_PLUGINS = ["dsh-ops", "dsh-live-compact"] as const;
+function profilePluginBadge(plugin: ProfilePluginStatus): {
+  tone: "is-ok" | "is-unknown" | "is-missing" | "is-muted";
+  text: string;
+} {
+  switch (plugin.state) {
+    case "enabled":
+      return { tone: "is-ok", text: "已启用" };
+    case "installed":
+      return { tone: "is-unknown", text: "已安装" };
+    case "warning":
+      return { tone: "is-missing", text: "异常" };
+    default:
+      return { tone: "is-muted", text: "未安装" };
+  }
+}
 
 function pluginState(plugin: PluginStatus): {
   label: string;
@@ -56,6 +78,8 @@ export function PluginDiagnosticsPage({ platform }: PluginDiagnosticsPageProps) 
   const [profileUnsupported, setProfileUnsupported] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(true);
+  const [installingId, setInstallingId] = useState<string | null>(null);
+  const [installResults, setInstallResults] = useState<Record<string, PluginInstallOutcome>>({});
 
   async function checkSystem() {
     setCheckingSystem(true);
@@ -108,6 +132,46 @@ export function PluginDiagnosticsPage({ platform }: PluginDiagnosticsPageProps) 
     void loadProfile();
   }
 
+  async function buildAndInstall(pluginId: string) {
+    if (installingId !== null) return;
+    setInstallingId(pluginId);
+    setInstallResults((current) => {
+      const next = { ...current };
+      delete next[pluginId];
+      return next;
+    });
+    try {
+      const res = await platform.rpc<PluginBuildInstallRes>("plugin_build_install", {
+        pluginId,
+      });
+      setInstallResults((current) => ({
+        ...current,
+        [pluginId]: {
+          ok: true,
+          summary: `已安装 ${res.tarballName} 到 ${res.profile} profile；如桌面端已打开请重启 DeepSeek Harness`,
+          output: res.output,
+        },
+      }));
+      await Promise.all([loadPlugins(), loadProfile()]);
+    } catch (cause) {
+      const message =
+        cause instanceof RpcError && cause.code === "unsupported"
+          ? "浏览器预览不支持本地编译安装，请在 Tauri 桌面宿主中使用"
+          : cause instanceof Error
+            ? cause.message
+            : String(cause);
+      setInstallResults((current) => ({
+        ...current,
+        [pluginId]: {
+          ok: false,
+          summary: message,
+        },
+      }));
+    } finally {
+      setInstallingId(null);
+    }
+  }
+
   useEffect(() => {
     refreshAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -118,7 +182,7 @@ export function PluginDiagnosticsPage({ platform }: PluginDiagnosticsPageProps) 
   const nodeReady = nodeCheck?.state === "ok";
   const cliReady = Boolean(profile?.desktopCliPath) || dshCheck?.state === "ok";
   const envClean = diagnostics ? diagnostics.envWarnings.length === 0 : null;
-  const anyBusy = checkingSystem || loadingPlugins || loadingProfile;
+  const anyBusy = checkingSystem || loadingPlugins || loadingProfile || installingId !== null;
 
   return (
     <div className="settings-page">
@@ -303,6 +367,10 @@ export function PluginDiagnosticsPage({ platform }: PluginDiagnosticsPageProps) 
           <ul className="diag-plugin-list">
             {diagnostics.plugins.map((plugin) => {
               const state = pluginState(plugin);
+              const canInstall =
+                plugin.configured && plugin.directoryExists && plugin.hasPackageJson;
+              const isInstalling = installingId === plugin.id;
+              const outcome = installResults[plugin.id];
               return (
                 <li
                   key={plugin.id}
@@ -326,17 +394,41 @@ export function PluginDiagnosticsPage({ platform }: PluginDiagnosticsPageProps) 
                       <span className="settings-muted">未在设置页指定目录</span>
                     )}
                   </div>
-                  {plugin.configured && plugin.directoryExists ? (
-                    <div className="diag-checks-row">
-                      <span className={`diag-mini-chip ${plugin.hasPackageJson ? "is-ok" : "is-missing"}`}>
-                        package.json {plugin.hasPackageJson ? "✓" : "✗"}
-                      </span>
-                      <span className={`diag-mini-chip ${plugin.entryExists ? "is-ok" : "is-missing"}`}>
-                        {plugin.entryFile} {plugin.entryExists ? "✓" : "✗"}
-                      </span>
-                      <span className={`diag-mini-chip ${plugin.hasCordisPatch ? "is-ok" : "is-warn"}`}>
-                        cordis.patch.yml {plugin.hasCordisPatch ? "✓" : "—"}
-                      </span>
+                  <div className="diag-plugin-footer">
+                    {plugin.configured && plugin.directoryExists ? (
+                      <div className="diag-checks-row">
+                        <span className={`diag-mini-chip ${plugin.hasPackageJson ? "is-ok" : "is-missing"}`}>
+                          package.json {plugin.hasPackageJson ? "✓" : "✗"}
+                        </span>
+                        <span className={`diag-mini-chip ${plugin.entryExists ? "is-ok" : "is-missing"}`}>
+                          {plugin.entryFile} {plugin.entryExists ? "✓" : "✗"}
+                        </span>
+                        <span className={`diag-mini-chip ${plugin.hasCordisPatch ? "is-ok" : "is-warn"}`}>
+                          cordis.patch.yml {plugin.hasCordisPatch ? "✓" : "—"}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="settings-muted">请先在设置页配置有效源码目录</span>
+                    )}
+                    <button
+                      type="button"
+                      className="primary-button diag-install-btn"
+                      onClick={() => void buildAndInstall(plugin.id)}
+                      disabled={!canInstall || installingId !== null}
+                      title="打包本地源码并通过桌面自带 CLI 安装到 DeepSeek Harness Desktop (desktop profile)"
+                    >
+                      {isInstalling ? "编译安装中…" : "编译安装"}
+                    </button>
+                  </div>
+                  {outcome ? (
+                    <div className={outcome.ok ? "diag-install-status is-ok" : "diag-install-status is-error"}>
+                      <p>{outcome.summary}</p>
+                      {outcome.output ? (
+                        <details className="diag-install-log">
+                          <summary>查看安装日志</summary>
+                          <pre>{outcome.output}</pre>
+                        </details>
+                      ) : null}
                     </div>
                   ) : null}
                 </li>
@@ -354,27 +446,37 @@ export function PluginDiagnosticsPage({ platform }: PluginDiagnosticsPageProps) 
             <h3>DSH profile</h3>
             <p className="check-card-subtitle">凭据来源 home 的桌面 profile 配置与插件启用状态</p>
           </div>
-          {profile ? (
-            <div className="diag-profile-badges">
-              <span className={`diag-state-pill ${profile.exists ? "is-ok" : "is-missing"}`}>
-                {profile.exists ? "Home 存在" : "Home 不存在"}
-              </span>
-              <span className={`diag-state-pill ${profile.hasCredentials ? "is-ok" : "is-missing"}`}>
-                {profile.hasCredentials ? "凭据就绪" : "缺少 .credentials.yaml"}
-              </span>
-              {PROFILE_PLUGINS.map((name) => {
-                const active = profile.enabledPlugins.includes(name);
-                return (
-                  <span
-                    key={name}
-                    className={`diag-state-pill ${active ? "is-ok" : "is-unknown"}`}
-                  >
-                    {name} {active ? "已启用" : "未在 profile 中检测到"}
-                  </span>
-                );
-              })}
-            </div>
-          ) : null}
+          <div className="bench-inline-actions">
+            {profile ? (
+              <div className="diag-profile-badges">
+                <span className={`diag-state-pill ${profile.exists ? "is-ok" : "is-missing"}`}>
+                  {profile.exists ? "Home 存在" : "Home 不存在"}
+                </span>
+                <span className={`diag-state-pill ${profile.hasCredentials ? "is-ok" : "is-missing"}`}>
+                  {profile.hasCredentials ? "凭据就绪" : "缺少 .credentials.yaml"}
+                </span>
+                {profile.plugins.map((plugin) => {
+                  const badge = profilePluginBadge(plugin);
+                  return (
+                    <span
+                      key={plugin.id}
+                      className={`diag-state-pill ${badge.tone}`}
+                      title={plugin.detail}
+                    >
+                      {plugin.id} {badge.text}
+                    </span>
+                  );
+                })}
+              </div>
+            ) : null}
+            <button
+              className="ghost-button"
+              onClick={() => void loadProfile()}
+              disabled={loadingProfile}
+            >
+              {loadingProfile ? "检测中…" : "重新检测"}
+            </button>
+          </div>
         </header>
 
         {profileUnsupported ? (
@@ -382,44 +484,95 @@ export function PluginDiagnosticsPage({ platform }: PluginDiagnosticsPageProps) 
         ) : profileError ? (
           <p className="check-error">检测失败：{profileError}</p>
         ) : profile ? (
-          <div className="profile-grid">
-            <div className="profile-kv is-wide">
-              <span className="profile-k">Source Home</span>
-              <code className="profile-v" title={profile.sourceHome}>
-                {profile.sourceHome}
-              </code>
+          <>
+            <div className="profile-grid">
+              <div className="profile-kv is-wide">
+                <span className="profile-k">Source Home</span>
+                <code className="profile-v" title={profile.sourceHome}>
+                  {profile.sourceHome}
+                </code>
+              </div>
+              <div className="profile-kv is-wide">
+                <span className="profile-k">桌面自带 CLI</span>
+                <code className="profile-v" title={profile.desktopCliPath ?? undefined}>
+                  {profile.desktopCliPath ?? "未检测到（可在设置页指定 DeepSeek Harness 安装目录）"}
+                </code>
+              </div>
+              <div className="profile-kv">
+                <span className="profile-k">Provider</span>
+                <code className="profile-v">{profile.provider ?? "—"}</code>
+              </div>
+              <div className="profile-kv">
+                <span className="profile-k">Model</span>
+                <code className="profile-v">{profile.model ?? "—"}</code>
+              </div>
+              <div className="profile-kv">
+                <span className="profile-k">Preset</span>
+                <code className="profile-v">{profile.preset ?? "—"}</code>
+              </div>
+              <div className="profile-kv">
+                <span className="profile-k">cordis.patch.yml SHA-256</span>
+                <code className="profile-v" title={profile.profilePatchSha256 ?? undefined}>
+                  {shortenHash(profile.profilePatchSha256)}
+                </code>
+              </div>
+              <div className="profile-kv">
+                <span className="profile-k">cordis.yml SHA-256</span>
+                <code className="profile-v" title={profile.profileCordisSha256 ?? undefined}>
+                  {shortenHash(profile.profileCordisSha256)}
+                </code>
+              </div>
             </div>
-            <div className="profile-kv is-wide">
-              <span className="profile-k">桌面自带 CLI</span>
-              <code className="profile-v" title={profile.desktopCliPath ?? undefined}>
-                {profile.desktopCliPath ?? "未检测到（默认探测 %LOCALAPPDATA%\\Programs\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd）"}
-              </code>
-            </div>
-            <div className="profile-kv">
-              <span className="profile-k">Provider</span>
-              <code className="profile-v">{profile.provider ?? "—"}</code>
-            </div>
-            <div className="profile-kv">
-              <span className="profile-k">Model</span>
-              <code className="profile-v">{profile.model ?? "—"}</code>
-            </div>
-            <div className="profile-kv">
-              <span className="profile-k">Preset</span>
-              <code className="profile-v">{profile.preset ?? "—"}</code>
-            </div>
-            <div className="profile-kv">
-              <span className="profile-k">cordis.patch.yml SHA-256</span>
-              <code className="profile-v" title={profile.profilePatchSha256 ?? undefined}>
-                {shortenHash(profile.profilePatchSha256)}
-              </code>
-            </div>
-            <div className="profile-kv">
-              <span className="profile-k">cordis.yml SHA-256</span>
-              <code className="profile-v" title={profile.profileCordisSha256 ?? undefined}>
-                {shortenHash(profile.profileCordisSha256)}
-              </code>
-            </div>
-          </div>
+
+            {profile.plugins.length > 0 ? (
+              <div className="profile-plugins-grid" aria-label="Profile 插件状态明细">
+                {profile.plugins.map((plugin) => {
+                  const badge = profilePluginBadge(plugin);
+                  return (
+                    <div
+                      key={plugin.id}
+                      className={`profile-plugin-card ${badge.tone}`}
+                      title={plugin.dependency ?? undefined}
+                    >
+                      <div className="diag-plugin-top">
+                        <div className="diag-plugin-title">
+                          <span className="diag-plugin-name">{plugin.id}</span>
+                          {plugin.installedVersion ? (
+                            <span className="diag-version-tag">v{plugin.installedVersion}</span>
+                          ) : null}
+                        </div>
+                        <span className={`diag-state-pill ${badge.tone}`}>{badge.text}</span>
+                      </div>
+                      <p className="profile-plugin-detail">{plugin.detail}</p>
+                      <div className="diag-checks-row">
+                        <span
+                          className={`diag-mini-chip ${plugin.dependency ? "is-ok" : ""}`}
+                          title={plugin.dependency ?? undefined}
+                        >
+                          package.json {plugin.dependency ? "✓" : "—"}
+                        </span>
+                        <span
+                          className={`diag-mini-chip ${plugin.installedInNodeModules ? "is-ok" : "is-missing"}`}
+                        >
+                          node_modules {plugin.installedInNodeModules ? "✓" : "✗"}
+                        </span>
+                        <span
+                          className={`diag-mini-chip ${plugin.bundleEnabled ? "is-ok" : "is-warn"}`}
+                        >
+                          bundles {plugin.bundleEnabled ? "✓" : "—"}
+                        </span>
+                        <span
+                          className={`diag-mini-chip ${plugin.inCordis ? "is-ok" : "is-warn"}`}
+                        >
+                          cordis {plugin.inCordis ? "✓" : "—"}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+          </>
         ) : loadingProfile ? (
           <p className="check-meta">正在检测…</p>
         ) : null}

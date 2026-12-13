@@ -4,6 +4,7 @@ import { ModelStore } from "../src/index.ts";
 
 const settings = (theme = "dark"): Settings => ({
   theme,
+  dshInstallDir: null,
   dshOpsSourceDir: null,
   dshLiveCompactSourceDir: null,
 });

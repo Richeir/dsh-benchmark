@@ -36,6 +36,7 @@ export function createMemoryPlatform(): Platform {
 
   let settings: Settings = {
     theme: "dark",
+    dshInstallDir: null,
     dshOpsSourceDir: null,
     dshLiveCompactSourceDir: null,
   };
@@ -209,6 +210,9 @@ export function createMemoryPlatform(): Platform {
         case "benchmark_run_events":
         case "benchmark_performance":
           throw new RpcError("unsupported", "benchmark runs require the Tauri desktop host");
+
+        case "plugin_build_install":
+          throw new RpcError("unsupported", "浏览器预览不支持本地编译安装，请在桌面宿主中操作");
 
         default:
           throw new RpcError("unknown_command", `unknown command: ${cmd}`);

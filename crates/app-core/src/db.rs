@@ -460,6 +460,7 @@ mod tests {
             .set_settings(
                 Settings {
                     theme: "dark".to_string(),
+                    dsh_install_dir: None,
                     dsh_ops_source_dir: None,
                     dsh_live_compact_source_dir: None,
                 },
@@ -500,6 +501,7 @@ mod tests {
             .set_settings(
                 Settings {
                     theme: "light".to_string(),
+                    dsh_install_dir: None,
                     dsh_ops_source_dir: None,
                     dsh_live_compact_source_dir: None,
                 },
@@ -684,6 +686,7 @@ mod tests {
         let (database, _rx) = test_db();
         let settings = Settings {
             theme: "dark".to_string(),
+            dsh_install_dir: Some("D:\\Program Files\\DeepSeek Harness".to_string()),
             dsh_ops_source_dir: Some("D:\\dev\\github\\dsh-ops".to_string()),
             dsh_live_compact_source_dir: Some("D:\\dev\\github\\dsh-live-compact".to_string()),
         };
@@ -698,6 +701,10 @@ mod tests {
 
         let stored = database.get_settings().expect("get settings");
         assert_eq!(stored.theme, "dark");
+        assert_eq!(
+            stored.dsh_install_dir.as_deref(),
+            Some("D:\\Program Files\\DeepSeek Harness")
+        );
         assert_eq!(
             stored.dsh_ops_source_dir.as_deref(),
             Some("D:\\dev\\github\\dsh-ops")

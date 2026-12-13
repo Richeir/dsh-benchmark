@@ -10,7 +10,8 @@ use app_rpc_schema::{
     BenchmarkRunOpenDirectoryReq, BenchmarkRunStartReq, BenchmarkRunStartRes, BenchmarkSettings,
     BenchmarkSettingsGetReq, BenchmarkSettingsSetReq, BenchmarkTaskCatalogItem,
     BenchmarkTaskCatalogReq, DatabaseInfo, DatabaseInfoReq, OpenDatabaseDirectoryReq,
-    PickDirectoryReq, PluginDiagnostics, PluginDiagnosticsReq, Settings, SettingsGetReq,
+    PickDirectoryReq, PluginBuildInstallReq, PluginBuildInstallRes, PluginDiagnostics,
+    PluginDiagnosticsReq, Settings, SettingsGetReq,
     SettingsSetReq, SystemStatus, SystemStatusReq, TestPreset, TestPresetDeleteReq,
     TestPresetListReq, TestPresetUpsertReq,
 };
@@ -166,6 +167,10 @@ pub fn build_router() -> RpcRouter<AppCtx> {
     router.register(
         "plugin_diagnostics",
         rpc_handler_async!(plugin_diagnostics),
+    );
+    router.register(
+        "plugin_build_install",
+        rpc_handler_async!(plugin_build_install),
     );
 
     router
@@ -371,4 +376,13 @@ async fn plugin_diagnostics(
     request: PluginDiagnosticsReq,
 ) -> Result<PluginDiagnostics, CommandError> {
     Ok(app_commands::plugin_diagnostics(&ctx, request)?)
+}
+
+async fn plugin_build_install(
+    ctx: AppCtx,
+    request: PluginBuildInstallReq,
+) -> Result<PluginBuildInstallRes, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || app_commands::plugin_build_install(&ctx, request))
+        .await
+        .map_err(|error| CommandError::Runner(format!("编译安装任务中断：{error}")))?
 }

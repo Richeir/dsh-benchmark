@@ -2,6 +2,10 @@
 
 export type Settings = { theme: string, 
 /**
+ * Custom installation directory of DeepSeek Harness Desktop.
+ */
+dshInstallDir: string | null, 
+/**
  * Local checkout of the dsh-ops source tree, chosen through a native folder picker.
  */
 dshOpsSourceDir: string | null, 

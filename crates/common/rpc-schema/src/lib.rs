@@ -163,6 +163,20 @@ pub struct BenchmarkProfileInspectReq {
 
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+pub struct ProfilePluginStatus {
+    pub id: String,
+    pub dependency: Option<String>,
+    pub bundle_enabled: bool,
+    pub installed_in_node_modules: bool,
+    pub installed_version: Option<String>,
+    pub in_cordis: bool,
+    /// `enabled`, `installed`, `warning`, or `not_installed`.
+    pub state: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct BenchmarkProfileInspect {
     pub source_home: String,
     pub exists: bool,
@@ -176,6 +190,7 @@ pub struct BenchmarkProfileInspect {
     pub model: Option<String>,
     pub preset: Option<String>,
     pub enabled_plugins: Vec<String>,
+    pub plugins: Vec<ProfilePluginStatus>,
     pub desktop_cli_path: Option<String>,
 }
 
@@ -328,6 +343,23 @@ pub struct PluginDiagnostics {
     pub env_warnings: Vec<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginBuildInstallReq {
+    pub plugin_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginBuildInstallRes {
+    pub plugin_id: String,
+    pub version: Option<String>,
+    pub tarball_name: String,
+    pub cli_path: String,
+    pub profile: String,
+    pub output: String,
+}
+
 /// One line of the runner's `events.ndjson`, delivered to the UI as
 /// `bench://event`. Unknown runner fields are allowed.
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -382,6 +414,7 @@ pub struct RpcSchema {
     pub benchmark_task_catalog: (BenchmarkTaskCatalogReq, Vec<BenchmarkTaskCatalogItem>),
     pub benchmark_profile_inspect: (BenchmarkProfileInspectReq, BenchmarkProfileInspect),
     pub plugin_diagnostics: (PluginDiagnosticsReq, PluginDiagnostics),
+    pub plugin_build_install: (PluginBuildInstallReq, PluginBuildInstallRes),
 }
 
 #[derive(TS)]
@@ -417,4 +450,5 @@ pub const COMMANDS: &[&str] = &[
     "benchmark_task_catalog",
     "benchmark_profile_inspect",
     "plugin_diagnostics",
+    "plugin_build_install",
 ];

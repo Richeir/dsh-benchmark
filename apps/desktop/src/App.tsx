@@ -372,6 +372,7 @@ export function App({ store, platform }: AppProps) {
     const settings: Settings = {
       ...(state.settings ?? {
         theme: "dark",
+        dshInstallDir: null,
         dshOpsSourceDir: null,
         dshLiveCompactSourceDir: null,
       }),

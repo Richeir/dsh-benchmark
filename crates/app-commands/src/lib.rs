@@ -10,7 +10,8 @@ use app_rpc_schema::{
     BenchmarkRunOpenDirectoryReq, BenchmarkRunStartReq, BenchmarkRunStartRes,
     BenchmarkSettingsGetReq, BenchmarkSettingsSetReq, BenchmarkTaskCatalogItem,
     BenchmarkTaskCatalogReq, BenchmarkTaskPerformance, CheckState, DatabaseInfo, DatabaseInfoReq,
-    OpenDatabaseDirectoryReq, PluginDiagnostics, PluginDiagnosticsReq, PluginStatus, SettingsGetReq,
+    OpenDatabaseDirectoryReq, PluginBuildInstallReq, PluginBuildInstallRes, PluginDiagnostics,
+    PluginDiagnosticsReq, PluginStatus, ProfilePluginStatus, SettingsGetReq,
     SettingsSetReq, SystemCheck, SystemStatus, SystemStatusReq, TestPreset, TestPresetDeleteReq,
     TestPresetInput, TestPresetListReq, TestPresetUpsertReq,
 };
@@ -254,6 +255,7 @@ pub fn benchmark_run_start(
         ));
     }
 
+    let app_settings = host.db().get_settings()?;
     let settings = host.db().get_benchmark_settings()?;
     let source_home = trim_optional(request.source_home).or_else(|| settings.source_home.clone());
     let preset = trim_optional(request.preset).or_else(|| settings.default_preset.clone());
@@ -267,6 +269,11 @@ pub fn benchmark_run_start(
     let source_home_record = source_home_path.to_string_lossy().into_owned();
     let run_id = new_benchmark_run_id();
     let artifact_dir = artifact_root.join(&run_id);
+    let dsh_exe = settings
+        .dsh_exe
+        .as_deref()
+        .map(PathBuf::from)
+        .or_else(|| detect_desktop_exe_path(app_settings.dsh_install_dir.as_deref()));
     let launch = BenchmarkRequest {
         task_ids: tasks.clone(),
         preset: preset.clone(),
@@ -275,7 +282,7 @@ pub fn benchmark_run_start(
         minimize: request.minimize.unwrap_or(true),
         artifact_dir: artifact_dir.clone(),
         runner_path: settings.runner_path.as_deref().map(PathBuf::from),
-        dsh_exe: settings.dsh_exe.as_deref().map(PathBuf::from),
+        dsh_exe,
     };
 
     // Preflight before the DB row exists: a bad Node/runner/credentials setup
@@ -528,6 +535,7 @@ pub fn benchmark_profile_inspect(
     host: &impl Host,
     request: BenchmarkProfileInspectReq,
 ) -> Result<BenchmarkProfileInspect> {
+    let app_settings = host.db().get_settings()?;
     let settings = host.db().get_benchmark_settings()?;
     let home = resolve_source_home(
         request
@@ -542,8 +550,16 @@ pub fn benchmark_profile_inspect(
         .is_file()
         .then(|| read_profile_summary(&patch))
         .unwrap_or((None, None, None));
-    let enabled_plugins = detect_enabled_plugins(&[&cordis, &patch]);
-    let desktop_cli_path = detect_desktop_cli_path(settings.dsh_exe.as_deref());
+    let plugins = inspect_profile_plugins(&profile_dir, &[&cordis, &patch]);
+    let enabled_plugins = plugins
+        .iter()
+        .filter(|plugin| plugin.in_cordis || plugin.bundle_enabled)
+        .map(|plugin| plugin.id.clone())
+        .collect();
+    let desktop_cli_path = detect_desktop_cli_path(
+        app_settings.dsh_install_dir.as_deref(),
+        settings.dsh_exe.as_deref(),
+    );
     Ok(BenchmarkProfileInspect {
         source_home: home.to_string_lossy().into_owned(),
         exists: home.is_dir(),
@@ -557,38 +573,187 @@ pub fn benchmark_profile_inspect(
         model,
         preset,
         enabled_plugins,
+        plugins,
         desktop_cli_path,
     })
 }
 
-fn detect_enabled_plugins(files: &[&Path]) -> Vec<String> {
-    let mut found = Vec::new();
-    let contents: Vec<String> = files
+fn inspect_profile_plugins(profile_dir: &Path, cordis_files: &[&Path]) -> Vec<ProfilePluginStatus> {
+    let profile_manifest: Option<serde_json::Value> =
+        std::fs::read_to_string(profile_dir.join("package.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok());
+    let cordis_texts: Vec<String> = cordis_files
         .iter()
         .filter_map(|path| std::fs::read_to_string(path).ok())
         .collect();
-    for plugin in ["dsh-ops", "dsh-live-compact"] {
-        let active = contents.iter().any(|text| {
-            text.lines().any(|line| {
-                let trimmed = line.trim();
-                !trimmed.is_empty() && !trimmed.starts_with('#') && trimmed.contains(plugin)
-            })
-        });
-        if active {
-            found.push(plugin.to_string());
-        }
-    }
-    found
+
+    let bundles: Vec<String> = profile_manifest
+        .as_ref()
+        .and_then(|val| val.get("dsh"))
+        .and_then(|val| val.get("profile"))
+        .and_then(|val| val.get("bundles"))
+        .and_then(|val| val.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    ["dsh-ops", "dsh-live-compact"]
+        .into_iter()
+        .map(|id| {
+            let dependency = profile_manifest
+                .as_ref()
+                .and_then(|val| val.get("dependencies"))
+                .and_then(|val| val.get(id))
+                .and_then(|val| val.as_str())
+                .map(str::to_string);
+            let bundle_enabled = bundles.iter().any(|entry| entry == id);
+            let node_pkg = profile_dir.join("node_modules").join(id).join("package.json");
+            let installed_in_node_modules = node_pkg.is_file();
+            let installed_version = installed_in_node_modules
+                .then(|| read_package_version(&node_pkg))
+                .flatten();
+            let in_cordis = cordis_texts.iter().any(|text| {
+                text.lines().any(|line| {
+                    let trimmed = line.trim();
+                    !trimmed.is_empty() && !trimmed.starts_with('#') && trimmed.contains(id)
+                })
+            });
+
+            let broken_file_dep = dependency
+                .as_deref()
+                .and_then(|spec| spec.strip_prefix("file:"))
+                .is_some_and(|raw_path| {
+                    let target = Path::new(raw_path);
+                    let resolved = if target.is_absolute() {
+                        target.to_path_buf()
+                    } else {
+                        profile_dir.join(target)
+                    };
+                    !resolved.exists()
+                });
+
+            let (state, detail) = if broken_file_dep {
+                (
+                    "warning",
+                    "依赖指向的本地包路径已不存在（建议重新编译安装）",
+                )
+            } else if dependency.is_none()
+                && !installed_in_node_modules
+                && !bundle_enabled
+                && !in_cordis
+            {
+                ("not_installed", "未安装")
+            } else if dependency.is_some() && !installed_in_node_modules {
+                ("warning", "已写入 package.json，但 node_modules 中缺失")
+            } else if in_cordis && (installed_in_node_modules || dependency.is_some()) {
+                ("enabled", "已安装并启用")
+            } else if in_cordis && !installed_in_node_modules && dependency.is_none() {
+                ("warning", "仅在 cordis 中配置，但缺少已安装包")
+            } else if bundle_enabled && (installed_in_node_modules || dependency.is_some()) {
+                (
+                    "installed",
+                    "已安装并加入 bundles（未在 cordis 配置中生效，请检查桌面端插件状态）",
+                )
+            } else {
+                ("warning", "已安装但未在 bundles / cordis 中启用")
+            };
+
+            ProfilePluginStatus {
+                id: id.to_string(),
+                dependency,
+                bundle_enabled,
+                installed_in_node_modules,
+                installed_version,
+                in_cordis,
+                state: state.to_string(),
+                detail: detail.to_string(),
+            }
+        })
+        .collect()
 }
 
-fn detect_desktop_cli_path(configured_dsh_exe: Option<&str>) -> Option<String> {
+fn detect_desktop_exe_path(dsh_install_dir: Option<&str>) -> Option<PathBuf> {
+    let dir = dsh_install_dir.map(str::trim).filter(|s| !s.is_empty())?;
+    let base = Path::new(dir);
+    #[cfg(windows)]
+    let candidates = [base.join("DeepSeek Harness.exe")];
+    #[cfg(target_os = "macos")]
+    let candidates = [
+        base.join("Contents").join("MacOS").join("DeepSeek Harness"),
+        base.join("DeepSeek Harness"),
+    ];
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let candidates = [base.join("deepseek-harness"), base.join("DeepSeek Harness")];
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+fn detect_desktop_cli_path(
+    dsh_install_dir: Option<&str>,
+    configured_dsh_exe: Option<&str>,
+) -> Option<String> {
     let mut candidates = Vec::new();
+    if let Some(dir) = dsh_install_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        let base = Path::new(dir);
+        #[cfg(windows)]
+        candidates.push(
+            base.join("resources")
+                .join("runtime")
+                .join("cli")
+                .join("bin")
+                .join("dsh.cmd"),
+        );
+        #[cfg(target_os = "macos")]
+        {
+            candidates.push(
+                base.join("Contents")
+                    .join("Resources")
+                    .join("runtime")
+                    .join("cli")
+                    .join("bin")
+                    .join("dsh"),
+            );
+            candidates.push(
+                base.join("resources")
+                    .join("runtime")
+                    .join("cli")
+                    .join("bin")
+                    .join("dsh"),
+            );
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        candidates.push(
+            base.join("resources")
+                .join("runtime")
+                .join("cli")
+                .join("bin")
+                .join("dsh"),
+        );
+    }
     if let Some(exe) = configured_dsh_exe.map(str::trim).filter(|s| !s.is_empty()) {
         if let Some(parent) = Path::new(exe).parent() {
             #[cfg(windows)]
-            candidates.push(parent.join("resources").join("runtime").join("cli").join("bin").join("dsh.cmd"));
+            candidates.push(
+                parent
+                    .join("resources")
+                    .join("runtime")
+                    .join("cli")
+                    .join("bin")
+                    .join("dsh.cmd"),
+            );
             #[cfg(not(windows))]
-            candidates.push(parent.join("resources").join("runtime").join("cli").join("bin").join("dsh"));
+            candidates.push(
+                parent
+                    .join("resources")
+                    .join("runtime")
+                    .join("cli")
+                    .join("bin")
+                    .join("dsh"),
+            );
         }
     }
     #[cfg(windows)]
@@ -606,6 +771,12 @@ fn detect_desktop_cli_path(configured_dsh_exe: Option<&str>) -> Option<String> {
                     .join("dsh.cmd"),
             );
         }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(PathBuf::from(
+            "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+        ));
     }
     candidates
         .into_iter()
@@ -954,6 +1125,219 @@ pub fn plugin_diagnostics(
         plugins: items,
         env_warnings: collect_benchmark_env_warnings(),
     })
+}
+
+pub fn plugin_build_install(
+    host: &impl Host,
+    request: PluginBuildInstallReq,
+) -> Result<PluginBuildInstallRes> {
+    let plugin_id = request.plugin_id.trim();
+    let settings = host.db().get_settings()?;
+    let source_dir_opt = match plugin_id {
+        "dsh-ops" => settings.dsh_ops_source_dir.as_deref(),
+        "dsh-live-compact" => settings.dsh_live_compact_source_dir.as_deref(),
+        other => {
+            return Err(Error::Validation(format!(
+                "不支持的插件：{other}（仅支持 dsh-ops 与 dsh-live-compact）"
+            )));
+        }
+    };
+    let source_dir_str = source_dir_opt
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| Error::Validation(format!("未在设置页配置 {plugin_id} 源码目录")))?;
+    let source_dir = Path::new(source_dir_str);
+    if !source_dir.is_dir() {
+        return Err(Error::Validation(format!(
+            "{plugin_id} 源码目录不存在：{source_dir_str}"
+        )));
+    }
+    let pkg_path = source_dir.join("package.json");
+    if !pkg_path.is_file() {
+        return Err(Error::Validation(format!(
+            "{plugin_id} 源码目录缺少 package.json：{source_dir_str}"
+        )));
+    }
+    let version = read_package_version(&pkg_path);
+
+    let bench_settings = host.db().get_benchmark_settings()?;
+    let cli_path = detect_desktop_cli_path(
+        settings.dsh_install_dir.as_deref(),
+        bench_settings.dsh_exe.as_deref(),
+    )
+    .ok_or_else(|| {
+        Error::Validation(
+            "未检测到 DeepSeek Harness Desktop 自带 CLI，请在设置页配置 DeepSeek Harness 安装目录"
+                .to_string(),
+        )
+    })?;
+
+    // Keep packed tarballs in config_root/plugin-packages so any `file:`
+    // dependency written into profiles/desktop/package.json stays valid.
+    let staging_dir = host.config_root().join("plugin-packages");
+    std::fs::create_dir_all(&staging_dir)
+        .map_err(|error| Error::Runner(format!("无法创建插件包缓存目录：{error}")))?;
+    clean_old_tarballs(&staging_dir, plugin_id);
+
+    let mut log_sections = Vec::new();
+    let pack_out = run_npm_pack(source_dir, &staging_dir)?;
+    if !pack_out.is_empty() {
+        log_sections.push(format!("[npm pack]\n{pack_out}"));
+    }
+
+    let tarball_path = find_tarball(&staging_dir, plugin_id)?;
+    let tarball_name = tarball_path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| tarball_path.to_string_lossy().into_owned());
+
+    let install_out = run_desktop_cli_plugin_add(&cli_path, &tarball_path)?;
+    if !install_out.is_empty() {
+        log_sections.push(format!("[dsh plugin add]\n{install_out}"));
+    }
+
+    let combined = log_sections.join("\n\n");
+    Ok(PluginBuildInstallRes {
+        plugin_id: plugin_id.to_string(),
+        version,
+        tarball_name,
+        cli_path,
+        profile: "desktop".to_string(),
+        output: tail_chars(&combined, 8_192),
+    })
+}
+
+fn clean_old_tarballs(staging_dir: &Path, plugin_id: &str) {
+    let prefix = format!("{plugin_id}-");
+    let Ok(entries) = std::fs::read_dir(staging_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file()
+            && path.extension().is_some_and(|ext| ext == "tgz")
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&prefix))
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn find_tarball(staging_dir: &Path, plugin_id: &str) -> Result<PathBuf> {
+    let prefix = format!("{plugin_id}-");
+    let entries = std::fs::read_dir(staging_dir)
+        .map_err(|error| Error::Runner(format!("读取打包目录失败：{error}")))?;
+    let mut fallback = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() && path.extension().is_some_and(|ext| ext == "tgz") {
+            let matches_prefix = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&prefix));
+            if matches_prefix {
+                return Ok(path);
+            }
+            fallback = Some(path);
+        }
+    }
+    fallback.ok_or_else(|| Error::Runner("npm pack 未生成 .tgz 安装包".to_string()))
+}
+
+fn run_npm_pack(source_dir: &Path, staging_dir: &Path) -> Result<String> {
+    let dest = staging_dir.to_string_lossy().into_owned();
+    #[cfg(windows)]
+    let output = {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd")
+            .args(["/C", "npm", "pack", "--pack-destination", &dest])
+            .current_dir(source_dir)
+            .creation_flags(0x0800_0000)
+            .output()
+            .map_err(|error| Error::Runner(format!("启动 npm pack 失败：{error}")))?
+    };
+    #[cfg(not(windows))]
+    let output = std::process::Command::new("npm")
+        .args(["pack", "--pack-destination", &dest])
+        .current_dir(source_dir)
+        .output()
+        .map_err(|error| Error::Runner(format!("启动 npm pack 失败：{error}")))?;
+
+    let text = combine_process_output(&output);
+    if !output.status.success() {
+        return Err(Error::Runner(format!(
+            "编译/打包失败（退出码 {}）：\n{}",
+            output
+                .status
+                .code()
+                .map_or_else(|| "unknown".to_string(), |c| c.to_string()),
+            tail_chars(&text, 2_048)
+        )));
+    }
+    Ok(text)
+}
+
+fn run_desktop_cli_plugin_add(cli_path: &str, tarball_path: &Path) -> Result<String> {
+    let tarball = tarball_path.to_string_lossy().into_owned();
+    #[cfg(windows)]
+    let output = {
+        use std::os::windows::process::CommandExt;
+        for (label, value) in [("CLI 路径", cli_path), ("安装包路径", tarball.as_str())] {
+            if value
+                .chars()
+                .any(|ch| matches!(ch, '"' | '\r' | '\n' | '&' | '|' | '<' | '>' | '%' | '!'))
+            {
+                return Err(Error::Validation(format!(
+                    "{label} 包含 cmd 不安全字符：{value}"
+                )));
+            }
+        }
+        let cmd_line = format!("/d /s /c \"\"{cli_path}\" plugin --profile desktop add \"{tarball}\"\"");
+        std::process::Command::new("cmd.exe")
+            .raw_arg(cmd_line)
+            .creation_flags(0x0800_0000)
+            .output()
+            .map_err(|error| Error::Runner(format!("启动桌面 CLI 失败：{error}")))?
+    };
+    #[cfg(not(windows))]
+    let output = std::process::Command::new(cli_path)
+        .args(["plugin", "--profile", "desktop", "add", &tarball])
+        .output()
+        .map_err(|error| Error::Runner(format!("启动桌面 CLI 失败：{error}")))?;
+
+    let text = combine_process_output(&output);
+    if !output.status.success() {
+        return Err(Error::Runner(format!(
+            "安装到 desktop profile 失败（退出码 {}）：\n{}",
+            output
+                .status
+                .code()
+                .map_or_else(|| "unknown".to_string(), |c| c.to_string()),
+            tail_chars(&text, 2_048)
+        )));
+    }
+    Ok(text)
+}
+
+fn combine_process_output(output: &std::process::Output) -> String {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    [stdout.trim(), stderr.trim()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn tail_chars(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_string();
+    }
+    text.chars().skip(count - max_chars).collect()
 }
 
 fn read_package_version(package_json: &Path) -> Option<String> {
@@ -1897,6 +2281,7 @@ mod tests {
             .set_settings(
                 Settings {
                     theme: "dark".to_string(),
+                    dsh_install_dir: None,
                     dsh_ops_source_dir: Some(source.to_string_lossy().into_owned()),
                     dsh_live_compact_source_dir: None,
                 },
@@ -1950,5 +2335,117 @@ mod tests {
         )
         .expect("inspect");
         assert_eq!(inspected.enabled_plugins, vec!["dsh-ops".to_string()]);
+    }
+
+    #[test]
+    fn plugin_build_install_validates_id_and_configured_dir() {
+        let host = FakeHost::new("build-install");
+        let unknown = plugin_build_install(
+            &host,
+            PluginBuildInstallReq {
+                plugin_id: "other-plugin".to_string(),
+            },
+        )
+        .expect_err("unknown plugin must fail");
+        assert!(unknown.to_string().contains("不支持的插件"));
+
+        let missing_cfg = plugin_build_install(
+            &host,
+            PluginBuildInstallReq {
+                plugin_id: "dsh-ops".to_string(),
+            },
+        )
+        .expect_err("unconfigured plugin must fail");
+        assert!(missing_cfg.to_string().contains("未在设置页配置"));
+
+        let dir = host.root.join("dsh-ops-empty");
+        std::fs::create_dir_all(&dir).expect("dir");
+        host.db
+            .set_settings(
+                Settings {
+                    theme: "dark".to_string(),
+                    dsh_install_dir: None,
+                    dsh_ops_source_dir: Some(dir.to_string_lossy().into_owned()),
+                    dsh_live_compact_source_dir: None,
+                },
+                &UpdateSource::Window {
+                    label: "main".to_string(),
+                },
+            )
+            .expect("settings");
+        let no_pkg = plugin_build_install(
+            &host,
+            PluginBuildInstallReq {
+                plugin_id: "dsh-ops".to_string(),
+            },
+        )
+        .expect_err("missing package.json must fail");
+        assert!(no_pkg.to_string().contains("缺少 package.json"));
+    }
+
+    #[test]
+    fn detect_desktop_cli_path_resolves_from_custom_install_dir() {
+        let root = std::env::temp_dir().join(format!("dsh-install-dir-{}", std::process::id()));
+        #[cfg(windows)]
+        let cli = root.join("resources").join("runtime").join("cli").join("bin").join("dsh.cmd");
+        #[cfg(not(windows))]
+        let cli = root.join("resources").join("runtime").join("cli").join("bin").join("dsh");
+        std::fs::create_dir_all(cli.parent().expect("parent")).expect("create dir");
+        std::fs::write(&cli, "").expect("write stub cli");
+
+        let resolved = detect_desktop_cli_path(Some(root.to_string_lossy().as_ref()), None);
+        assert_eq!(resolved.as_deref(), Some(cli.to_string_lossy().as_ref()));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn profile_inspect_diagnoses_installed_broken_file_and_enabled_plugins() {
+        let host = FakeHost::new("profile-plugins");
+        let home = host.root.join("dsh-home");
+        let profile_dir = home.join("profiles").join("desktop");
+        std::fs::create_dir_all(profile_dir.join("node_modules").join("dsh-ops"))
+            .expect("dsh-ops nm");
+        std::fs::create_dir_all(profile_dir.join("node_modules").join("dsh-live-compact"))
+            .expect("dsh-live-compact nm");
+        std::fs::write(
+            profile_dir.join("node_modules").join("dsh-ops").join("package.json"),
+            r#"{"version":"0.5.7"}"#,
+        )
+        .expect("ops pkg");
+        std::fs::write(
+            profile_dir
+                .join("node_modules")
+                .join("dsh-live-compact")
+                .join("package.json"),
+            r#"{"version":"1.1.1"}"#,
+        )
+        .expect("compact pkg");
+        std::fs::write(
+            profile_dir.join("package.json"),
+            r#"{
+              "dependencies": {
+                "dsh-ops": "^0.5.7",
+                "dsh-live-compact": "file:missing/dsh-live-compact-1.1.1.tgz"
+              },
+              "dsh": { "profile": { "bundles": ["dsh-ops", "dsh-live-compact"] } }
+            }"#,
+        )
+        .expect("profile pkg");
+        std::fs::write(profile_dir.join("cordis.yml"), "- name: dsh-ops\n").expect("cordis");
+
+        let inspected = benchmark_profile_inspect(
+            &host,
+            BenchmarkProfileInspectReq {
+                source_home: Some(home.to_string_lossy().into_owned()),
+            },
+        )
+        .expect("inspect");
+        assert_eq!(inspected.plugins.len(), 2);
+        assert_eq!(inspected.plugins[0].id, "dsh-ops");
+        assert_eq!(inspected.plugins[0].state, "enabled");
+        assert_eq!(inspected.plugins[0].installed_version.as_deref(), Some("0.5.7"));
+        assert_eq!(inspected.plugins[1].id, "dsh-live-compact");
+        assert_eq!(inspected.plugins[1].state, "warning");
+        assert!(inspected.plugins[1].detail.contains("路径已不存在"));
     }
 }

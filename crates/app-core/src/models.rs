@@ -41,6 +41,9 @@ fn default_run_mode() -> String {
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub theme: String,
+    /// Custom installation directory of DeepSeek Harness Desktop.
+    #[serde(default)]
+    pub dsh_install_dir: Option<String>,
     /// Local checkout of the dsh-ops source tree, chosen through a native folder picker.
     #[serde(default)]
     pub dsh_ops_source_dir: Option<String>,
@@ -53,6 +56,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: "system".to_string(),
+            dsh_install_dir: None,
             dsh_ops_source_dir: None,
             dsh_live_compact_source_dir: None,
         }

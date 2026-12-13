@@ -1241,6 +1241,13 @@ button {
   font-size: var(--fs-xs);
 }
 
+.settings-item-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
 .settings-path {
   display: inline-block;
   max-width: 100%;
@@ -1375,6 +1382,73 @@ button {
   color: var(--warning);
 }
 
+.diag-plugin-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.diag-install-btn {
+  margin-left: auto;
+  padding: 5px 11px;
+  font-size: var(--fs-xs);
+}
+
+.diag-install-status {
+  padding: 8px 10px;
+  border: 1px solid var(--border-muted);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: var(--fs-xxs);
+  line-height: 1.5;
+}
+
+.diag-install-status p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.diag-install-status.is-ok p {
+  color: var(--success);
+}
+
+.diag-install-status.is-error {
+  border-color: var(--danger);
+  background: var(--danger-dim);
+}
+
+.diag-install-status.is-error p {
+  color: var(--danger);
+}
+
+.diag-install-log {
+  margin-top: 6px;
+  color: var(--muted);
+}
+
+.diag-install-log summary {
+  cursor: pointer;
+}
+
+.diag-install-log pre {
+  max-height: 180px;
+  margin: 6px 0 0;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid var(--border-muted);
+  border-radius: 7px;
+  background: var(--code-bg);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xxs);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .diag-plugin-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
@@ -1447,6 +1521,11 @@ button {
   color: var(--warning);
 }
 
+.diag-state-pill.is-muted {
+  background: var(--panel-strong);
+  color: var(--muted);
+}
+
 .diag-plugin-path code {
   display: block;
   overflow: hidden;
@@ -1496,6 +1575,47 @@ button {
   font-size: var(--fs-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.profile-plugins-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.profile-plugin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-muted);
+  border-left-width: 3px;
+  border-radius: 10px;
+  background: var(--code-bg);
+}
+
+.profile-plugin-card.is-ok {
+  border-left-color: var(--success);
+}
+
+.profile-plugin-card.is-unknown {
+  border-left-color: var(--warning);
+}
+
+.profile-plugin-card.is-missing {
+  border-left-color: var(--danger);
+}
+
+.profile-plugin-card.is-muted {
+  border-left-color: var(--dim);
+}
+
+.profile-plugin-detail {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
 }
 
 /* Performance charts & table */
