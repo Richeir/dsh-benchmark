@@ -27,11 +27,55 @@ use uuid::Uuid;
 
 /// Default configuration directory inside the user's home directory.
 pub fn default_config_root() -> Result<PathBuf> {
+    let home = home_dir()
+        .ok_or_else(|| Error::Validation("home directory unavailable".to_string()))?;
+    Ok(home.join(".tranquillitatis-lab").join("dsh-benchmark"))
+}
+
+/// The legacy configuration directory (`~/.dsh-benchmark`) used before the
+/// configuration moved under `~/.tranquillitatis-lab`.
+fn legacy_config_root() -> Option<PathBuf> {
+    home_dir().map(|home| home.join(".dsh-benchmark"))
+}
+
+fn home_dir() -> Option<PathBuf> {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
-        .filter(|value| !value.as_os_str().is_empty())
-        .ok_or_else(|| Error::Validation("home directory unavailable".to_string()))?;
-    Ok(PathBuf::from(home).join(".tranquillitatis-lab").join("dsh-benchmark"))
+        .filter(|value| !value.as_os_str().is_empty())?;
+    Some(PathBuf::from(home))
+}
+
+/// Move leftover legacy configuration files into the new configuration
+/// directory, then remove the old one. Files already present in the new
+/// directory win. Returns the legacy path when files were migrated.
+pub fn migrate_legacy_config_root() -> Result<Option<PathBuf>> {
+    let Some(legacy) = legacy_config_root() else {
+        return Ok(None);
+    };
+    if !legacy.exists() {
+        return Ok(None);
+    }
+
+    let root = default_config_root()?;
+    std::fs::create_dir_all(&root)?;
+
+    let mut migrated = 0;
+    for entry in std::fs::read_dir(&legacy)? {
+        let path = entry?.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name() else { continue };
+        let target = root.join(name);
+        if target.exists() {
+            continue;
+        }
+        std::fs::rename(&path, &target)?;
+        migrated += 1;
+    }
+
+    std::fs::remove_dir_all(&legacy)?;
+    Ok(if migrated == 0 { None } else { Some(legacy) })
 }
 
 #[derive(Debug, thiserror::Error)]

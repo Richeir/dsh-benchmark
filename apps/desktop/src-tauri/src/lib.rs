@@ -18,6 +18,11 @@ pub fn run() {
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
             std::fs::create_dir_all(&app_dir)?;
 
+            if let Some(legacy) = app_core::migrate_legacy_config_root()
+                .map_err(|error| std::io::Error::other(error.to_string()))?
+            {
+                log::info!("migrated legacy configuration from {}", legacy.display());
+            }
             let config_root = app_core::default_config_root()
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
             std::fs::create_dir_all(&config_root)?;
