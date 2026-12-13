@@ -38,6 +38,25 @@ const MENU_ITEMS = [
     ),
   },
   {
+    id: "notes",
+    label: "环境诊断",
+    icon: (
+      <svg
+        viewBox="0 0 24 24"
+        width="18"
+        height="18"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+      </svg>
+    ),
+  },
+  {
     id: "projects",
     label: "测试预设",
     icon: (
@@ -61,7 +80,7 @@ const MENU_ITEMS = [
   },
   {
     id: "benchmarks",
-    label: "测试运行",
+    label: "性能测试",
     icon: (
       <svg
         viewBox="0 0 24 24"
@@ -79,27 +98,8 @@ const MENU_ITEMS = [
     ),
   },
   {
-    id: "notes",
-    label: "插件诊断",
-    icon: (
-      <svg
-        viewBox="0 0 24 24"
-        width="18"
-        height="18"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
-      </svg>
-    ),
-  },
-  {
     id: "perf",
-    label: "性能测试",
+    label: "运行记录",
     icon: (
       <svg
         viewBox="0 0 24 24"
@@ -140,8 +140,7 @@ const MENU_ITEMS = [
   },
 ];
 
-const THEME_LABELS: Record<string, string> = {
-  system: "跟随系统",
+const THEME_LABELS: Record<"light" | "dark", string> = {
   light: "浅色",
   dark: "深色",
 };
@@ -314,11 +313,10 @@ function MoonIcon() {
 
 export function App({ store, platform }: AppProps) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  const theme = state.settings?.theme ?? "system";
+  const theme: "dark" | "light" = state.settings?.theme === "light" ? "light" : "dark";
   const [collapsed, setCollapsed] = useState(false);
   const [activeMenuId, setActiveMenuId] = useState(MENU_ITEMS[0].id);
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
-  const [statusError, setStatusError] = useState<string | null>(null);
   const [checking, setChecking] = useState(true);
   const initialCheckStarted = useRef(false);
   const [runs, setRuns] = useState<BenchmarkRun[] | null>(null);
@@ -328,23 +326,15 @@ export function App({ store, platform }: AppProps) {
   const initialRunsStarted = useRef(false);
 
   useEffect(() => {
-    const media = window.matchMedia("(prefers-color-scheme: light)");
-    const apply = () => {
-      document.documentElement.dataset.theme =
-        theme === "system" ? (media.matches ? "light" : "dark") : theme;
-    };
-    apply();
-    media.addEventListener("change", apply);
-    return () => media.removeEventListener("change", apply);
+    document.documentElement.dataset.theme = theme;
   }, [theme]);
 
   async function checkSystem() {
     setChecking(true);
-    setStatusError(null);
     try {
       setSystemStatus(await platform.rpc<SystemStatus>("system_status"));
-    } catch (cause) {
-      setStatusError(String(cause));
+    } catch {
+      // Errors are surfaced in the 环境诊断 page.
     } finally {
       setChecking(false);
     }
@@ -381,11 +371,11 @@ export function App({ store, platform }: AppProps) {
   async function toggleTheme() {
     const settings: Settings = {
       ...(state.settings ?? {
-        theme: "system",
+        theme: "dark",
         dshOpsSourceDir: null,
         dshLiveCompactSourceDir: null,
       }),
-      theme: theme === "system" ? "dark" : theme === "dark" ? "light" : "system",
+      theme: theme === "dark" ? "light" : "dark",
     };
 
     try {
@@ -538,11 +528,20 @@ export function App({ store, platform }: AppProps) {
                 <div className="kpi-bar" aria-hidden="true">
                   <span className="kpi-bar-fill" style={{ width: `${checksReadyPct}%` }} />
                 </div>
-                <p className="kpi-sub">
-                  {systemStatus
-                    ? `${checksReadyPct}% 本机探针通过`
-                    : "正在扫描运行环境"}
-                </p>
+                <div className="kpi-footer-action">
+                  <span className="kpi-sub">
+                    {systemStatus
+                      ? `${checksReadyPct}% 本机探针通过`
+                      : "正在扫描运行环境"}
+                  </span>
+                  <button
+                    type="button"
+                    className="kpi-link-button"
+                    onClick={() => setActiveMenuId("notes")}
+                  >
+                    环境诊断 →
+                  </button>
+                </div>
               </article>
 
               <article className="kpi-card">
@@ -570,65 +569,13 @@ export function App({ store, platform }: AppProps) {
                     className="kpi-link-button"
                     onClick={() => setActiveMenuId("benchmarks")}
                   >
-                    前往测试运行 →
+                    前往性能测试 →
                   </button>
                 </div>
               </article>
             </div>
 
-            <div className="overview-grid">
-              <section className="check-card" aria-label="系统测试状态">
-                <header className="check-card-header">
-                  <div>
-                    <h2>系统测试状态</h2>
-                    <p className="check-card-subtitle">检测本机测试环境与相关工具链</p>
-                  </div>
-                  <button
-                    className="ghost-button"
-                    onClick={() => void checkSystem()}
-                    disabled={checking}
-                  >
-                    {checking ? "检测中…" : "重新检测"}
-                  </button>
-                </header>
-
-                {statusError ? <p className="check-error">检测失败：{statusError}</p> : null}
-
-                {systemStatus ? (
-                  <>
-                    <p className="check-meta">
-                      系统：{systemStatus.osVersion ??
-                        PLATFORM_LABELS[systemStatus.platform] ??
-                        systemStatus.platform}{" "}
-                      · {ARCH_LABELS[systemStatus.arch] ?? systemStatus.arch}
-                    </p>
-                    <ul className="probe-grid">
-                      {systemStatus.checks.map((check) => (
-                        <li key={check.id} className={`probe-tile is-${check.state}`} title={check.detail ?? undefined}>
-                          <div className="probe-tile-top">
-                            <span className={`check-dot is-${check.state}`} />
-                            <span className="probe-name">{check.name}</span>
-                          </div>
-                          <span
-                            className={
-                              check.state === "missing" ? "probe-version is-missing" : "probe-version"
-                            }
-                          >
-                            {check.state === "ok"
-                              ? (check.version ?? "已安装")
-                              : check.state === "missing"
-                                ? "未安装"
-                                : "无法检测"}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                ) : checking ? (
-                  <p className="check-meta">正在检测…</p>
-                ) : null}
-              </section>
-
+            <div className="overview-main">
               <section className="check-card" aria-label="最近运行">
                 <header className="check-card-header">
                   <div>

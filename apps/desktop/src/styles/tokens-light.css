@@ -1,47 +1,47 @@
-/* Obsidian Telemetry Studio light tokens. */
+/* Warm Stone Paper light tokens — low-glare, eye-friendly studio palette. */
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f5f7fb;
-  --panel: #ffffff;
-  --panel-strong: #f0f3f9;
-  --sidebar-bg: #ffffff;
-  --border: #e2e8f0;
-  --border-muted: #edf1f7;
-  --border-strong: #cbd5e1;
-  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --bg: #eae6df;
+  --panel: #f3f0ea;
+  --panel-strong: #e6e2d9;
+  --sidebar-bg: #e3dfd7;
+  --border: #d5d0c5;
+  --border-muted: #dfdbd1;
+  --border-strong: #beb8aa;
+  --card-highlight: inset 0 1px 0 rgba(255, 253, 248, 0.65);
   --canvas-glow:
-    radial-gradient(900px 360px at 20% -12%, rgba(37, 99, 235, 0.07), transparent 65%),
-    radial-gradient(640px 320px at 90% 0%, rgba(16, 185, 129, 0.045), transparent 60%);
-  --text: #0f172a;
-  --text-secondary: #334155;
-  --muted: #475569;
-  --dim: #64748b;
-  --accent: #2563eb;
-  --accent-bright: #1d4ed8;
-  --accent-glow: rgba(37, 99, 235, 0.14);
-  --accent-dim: rgba(37, 99, 235, 0.09);
-  --success: #059669;
-  --success-dim: rgba(5, 150, 105, 0.1);
-  --danger: #dc2626;
-  --danger-dim: rgba(220, 38, 38, 0.09);
-  --warning: #d97706;
-  --warning-dim: rgba(217, 119, 6, 0.1);
-  --code-bg: #f4f6fa;
-  --hover-bg: rgba(15, 23, 42, 0.04);
-  --selected-bg: rgba(37, 99, 235, 0.08);
-  --input-bg: #ffffff;
-  --input-border: #dbe2ec;
-  --input-focus-border: #93c5fd;
-  --btn-primary-bg: #0f172a;
-  --btn-primary-text: #ffffff;
-  --btn-danger-text: #ffffff;
-  --modal-bg: #ffffff;
-  --modal-border: #e2e8f0;
-  --overlay-bg: rgba(15, 23, 42, 0.28);
-  --selection-bg: rgba(37, 99, 235, 0.16);
-  --scrollbar-thumb: #cbd5e1;
-  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
-  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
-  --shadow-lg: 0 20px 54px rgba(15, 23, 42, 0.16);
+    radial-gradient(900px 360px at 20% -12%, rgba(43, 95, 168, 0.055), transparent 65%),
+    radial-gradient(640px 320px at 90% 0%, rgba(31, 122, 87, 0.045), transparent 60%);
+  --text: #1f2328;
+  --text-secondary: #3c424a;
+  --muted: #5c636d;
+  --dim: #757c86;
+  --accent: #2b5fa8;
+  --accent-bright: #1f4d8f;
+  --accent-glow: rgba(43, 95, 168, 0.14);
+  --accent-dim: rgba(43, 95, 168, 0.1);
+  --success: #1f7a57;
+  --success-dim: rgba(31, 122, 87, 0.11);
+  --danger: #c0433a;
+  --danger-dim: rgba(192, 67, 58, 0.1);
+  --warning: #a8640b;
+  --warning-dim: rgba(168, 100, 11, 0.11);
+  --code-bg: #ebe7df;
+  --hover-bg: rgba(31, 35, 40, 0.05);
+  --selected-bg: rgba(43, 95, 168, 0.1);
+  --input-bg: #f6f4ef;
+  --input-border: #cfc9bd;
+  --input-focus-border: #7a9fd1;
+  --btn-primary-bg: #262b33;
+  --btn-primary-text: #f3f0ea;
+  --btn-danger-text: #f8f5ef;
+  --modal-bg: #f3f0ea;
+  --modal-border: #d5d0c5;
+  --overlay-bg: rgba(31, 35, 40, 0.32);
+  --selection-bg: rgba(43, 95, 168, 0.18);
+  --scrollbar-thumb: #c4beb0;
+  --shadow-sm: 0 1px 3px rgba(31, 35, 40, 0.06), 0 1px 2px rgba(31, 35, 40, 0.04);
+  --shadow-md: 0 8px 24px rgba(31, 35, 40, 0.09);
+  --shadow-lg: 0 20px 54px rgba(31, 35, 40, 0.16);
 }

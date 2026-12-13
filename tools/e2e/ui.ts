@@ -85,16 +85,16 @@ async function main(): Promise<number> {
     const title = await page.textContent(".topbar-title");
     record("boot", title?.includes("dsh-benchmark") === true, String(title));
 
-    // The overview page is the default page and shows the system status card.
-    const overview = await page.locator("text=系统测试状态").count();
-    record("overview", overview > 0, "系统测试状态 card");
+    // The overview page is the default page and shows the recent runs card.
+    const overview = await page.locator("text=最近运行").count();
+    record("overview", overview > 0, "最近运行 card");
 
     // Every menu navigates (breadcrumb) and renders its page.
     const pages: readonly (readonly [string, string])[] = [
       ["测试预设", "默认预设"],
-      ["测试运行", "基准运行需要 Tauri 桌面宿主"],
-      ["插件诊断", "插件源码目录"],
-      ["性能测试", "浏览器预览不读取运行历史"],
+      ["性能测试", "基准运行需要 Tauri 桌面宿主"],
+      ["环境诊断", "系统测试状态"],
+      ["运行记录", "浏览器预览不读取运行历史"],
       ["设置", "配置存储"],
     ];
     for (const [label, expected] of pages) {
@@ -114,8 +114,7 @@ async function main(): Promise<number> {
       }
     }
 
-    // Theme toggle: system -> dark -> light, applied through model_writes.
-    await page.locator("button.theme-button").click();
+    // Theme toggle: dark -> light -> dark, applied through model_writes.
     await page.waitForFunction(
       `document.documentElement.dataset.theme === "dark"`,
       undefined,
@@ -127,7 +126,13 @@ async function main(): Promise<number> {
       undefined,
       { timeout: 5_000 },
     );
-    record("theme-toggle", true, "dark then light");
+    await page.locator("button.theme-button").click();
+    await page.waitForFunction(
+      `document.documentElement.dataset.theme === "dark"`,
+      undefined,
+      { timeout: 5_000 },
+    );
+    record("theme-toggle", true, "light then dark");
 
     await browser.close();
   } catch (error) {

@@ -542,6 +542,8 @@ pub fn benchmark_profile_inspect(
         .is_file()
         .then(|| read_profile_summary(&patch))
         .unwrap_or((None, None, None));
+    let enabled_plugins = detect_enabled_plugins(&[&cordis, &patch]);
+    let desktop_cli_path = detect_desktop_cli_path(settings.dsh_exe.as_deref());
     Ok(BenchmarkProfileInspect {
         source_home: home.to_string_lossy().into_owned(),
         exists: home.is_dir(),
@@ -554,7 +556,61 @@ pub fn benchmark_profile_inspect(
         provider,
         model,
         preset,
+        enabled_plugins,
+        desktop_cli_path,
     })
+}
+
+fn detect_enabled_plugins(files: &[&Path]) -> Vec<String> {
+    let mut found = Vec::new();
+    let contents: Vec<String> = files
+        .iter()
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .collect();
+    for plugin in ["dsh-ops", "dsh-live-compact"] {
+        let active = contents.iter().any(|text| {
+            text.lines().any(|line| {
+                let trimmed = line.trim();
+                !trimmed.is_empty() && !trimmed.starts_with('#') && trimmed.contains(plugin)
+            })
+        });
+        if active {
+            found.push(plugin.to_string());
+        }
+    }
+    found
+}
+
+fn detect_desktop_cli_path(configured_dsh_exe: Option<&str>) -> Option<String> {
+    let mut candidates = Vec::new();
+    if let Some(exe) = configured_dsh_exe.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(parent) = Path::new(exe).parent() {
+            #[cfg(windows)]
+            candidates.push(parent.join("resources").join("runtime").join("cli").join("bin").join("dsh.cmd"));
+            #[cfg(not(windows))]
+            candidates.push(parent.join("resources").join("runtime").join("cli").join("bin").join("dsh"));
+        }
+    }
+    #[cfg(windows)]
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        let base = local_app_data.trim();
+        if !base.is_empty() {
+            candidates.push(
+                PathBuf::from(base)
+                    .join("Programs")
+                    .join("DeepSeek Harness")
+                    .join("resources")
+                    .join("runtime")
+                    .join("cli")
+                    .join("bin")
+                    .join("dsh.cmd"),
+            );
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|path| path.is_file())
+        .map(|path| path.to_string_lossy().into_owned())
 }
 
 fn file_sha16(path: &Path) -> Option<String> {
@@ -851,23 +907,36 @@ pub fn plugin_diagnostics(
 ) -> Result<PluginDiagnostics> {
     let settings = host.db().get_settings()?;
     let plugins = [
-        ("dsh-ops", settings.dsh_ops_source_dir.as_deref()),
+        ("dsh-ops", settings.dsh_ops_source_dir.as_deref(), "lib/index.js"),
         (
             "dsh-live-compact",
             settings.dsh_live_compact_source_dir.as_deref(),
+            "shell.js",
         ),
     ];
     let mut items = Vec::new();
-    for (id, source_dir) in plugins {
+    for (id, source_dir, entry_file) in plugins {
         let source_dir = source_dir.map(str::to_string);
         let configured = source_dir.is_some();
-        let (directory_exists, has_package_json) = match source_dir.as_deref() {
-            Some(value) => {
-                let path = Path::new(value);
-                (path.is_dir(), path.join("package.json").is_file())
-            }
-            None => (false, false),
-        };
+        let (directory_exists, has_package_json, version, entry_exists, has_cordis_patch) =
+            match source_dir.as_deref() {
+                Some(value) => {
+                    let path = Path::new(value);
+                    let pkg_path = path.join("package.json");
+                    let has_pkg = pkg_path.is_file();
+                    let version = has_pkg
+                        .then(|| read_package_version(&pkg_path))
+                        .flatten();
+                    (
+                        path.is_dir(),
+                        has_pkg,
+                        version,
+                        path.join(entry_file).is_file(),
+                        path.join("cordis.patch.yml").is_file(),
+                    )
+                }
+                None => (false, false, None, false, false),
+            };
         items.push(PluginStatus {
             id: id.to_string(),
             name: id.to_string(),
@@ -875,9 +944,48 @@ pub fn plugin_diagnostics(
             configured,
             directory_exists,
             has_package_json,
+            version,
+            entry_file: entry_file.to_string(),
+            entry_exists,
+            has_cordis_patch,
         });
     }
-    Ok(PluginDiagnostics { plugins: items })
+    Ok(PluginDiagnostics {
+        plugins: items,
+        env_warnings: collect_benchmark_env_warnings(),
+    })
+}
+
+fn read_package_version(package_json: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(package_json).ok()?;
+    let parsed: serde_json::Value = serde_json::from_str(&text).ok()?;
+    parsed
+        .get("version")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+fn collect_benchmark_env_warnings() -> Vec<String> {
+    const WATCHED_VARS: &[&str] = &[
+        "SPINE_THUNDER",
+        "SPINE_THUNDER_MODEL",
+        "SPINE_ENGINE",
+        "SPINE_THRESHOLD_RATIO",
+        "SPINE_HEADROOM_TOKENS",
+        "SPINE_RETAIN_TOKENS",
+    ];
+    let mut warnings = Vec::new();
+    for key in WATCHED_VARS {
+        if let Ok(value) = std::env::var(key) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                warnings.push(format!("{key}={trimmed}"));
+            }
+        }
+    }
+    warnings
 }
 
 pub fn test_preset_list(host: &impl Host, _request: TestPresetListReq) -> Result<Vec<TestPreset>> {
@@ -900,19 +1008,60 @@ pub fn test_preset_delete(host: &impl Host, request: TestPresetDeleteReq) -> Res
 }
 
 pub fn system_status(_host: &impl Host, _request: SystemStatusReq) -> Result<SystemStatus> {
+    let mut node_check = probe("node", "Node.js", "node", &["--version"]);
+    if node_check.state == CheckState::Ok {
+        let ok = node_check
+            .version
+            .as_deref()
+            .is_some_and(supports_native_ts);
+        if !ok {
+            node_check.state = CheckState::Unknown;
+            node_check.detail = Some("需要 Node.js 22.6+（推荐 24）".to_string());
+        }
+    }
+
+    let mut checks = vec![
+        node_check,
+        probe("npm", "npm", "npm", &["--version"]),
+        probe("pnpm", "pnpm", "pnpm", &["--version"]),
+        probe("git", "Git", "git", &["--version"]),
+        probe("dsh", "dsh", "dsh", &["--version"]),
+        probe("cargo", "Cargo", "cargo", &["--version"]),
+    ];
+
+    #[cfg(windows)]
+    {
+        checks.push(probe(
+            "powershell",
+            "PowerShell 5",
+            "powershell",
+            &[
+                "-NoProfile",
+                "-Command",
+                "$PSVersionTable.PSVersion.ToString()",
+            ],
+        ));
+    }
+    checks.push(probe("pwsh", "PowerShell 7", "pwsh", &["--version"]));
+    checks.push(probe("bash", "Bash", "bash", &["--version"]));
+
     Ok(SystemStatus {
         platform: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
         os_version: os_version(),
-        checks: vec![
-            probe("node", "Node.js", "node", &["--version"]),
-            probe("npm", "npm", "npm", &["--version"]),
-            probe("pnpm", "pnpm", "pnpm", &["--version"]),
-            probe("git", "Git", "git", &["--version"]),
-            probe("dsh", "dsh", "dsh", &["--version"]),
-            probe("cargo", "Cargo", "cargo", &["--version"]),
-        ],
+        checks,
     })
+}
+
+fn supports_native_ts(version: &str) -> bool {
+    let mut parts = version.trim().trim_start_matches('v').split('.');
+    let Some(major) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
+        return false;
+    };
+    let Some(minor) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
+        return false;
+    };
+    major >= 23 || (major == 22 && minor >= 6)
 }
 
 enum ProbeOutcome {
@@ -1740,12 +1889,14 @@ mod tests {
     fn plugin_diagnostics_reports_source_directory_state() {
         let host = FakeHost::new("plugins");
         let source = host.root.join("dsh-ops-src");
-        std::fs::create_dir_all(&source).expect("source dir");
-        std::fs::write(source.join("package.json"), "{}").expect("manifest");
+        std::fs::create_dir_all(source.join("lib")).expect("source dir");
+        std::fs::write(source.join("package.json"), r#"{"version":"0.5.7"}"#).expect("manifest");
+        std::fs::write(source.join("lib").join("index.js"), "export {};").expect("entry");
+        std::fs::write(source.join("cordis.patch.yml"), "- id: dsh-ops\n").expect("patch");
         host.db
             .set_settings(
                 Settings {
-                    theme: "system".to_string(),
+                    theme: "dark".to_string(),
                     dsh_ops_source_dir: Some(source.to_string_lossy().into_owned()),
                     dsh_live_compact_source_dir: None,
                 },
@@ -1763,11 +1914,41 @@ mod tests {
         assert!(ops.configured);
         assert!(ops.directory_exists);
         assert!(ops.has_package_json);
+        assert_eq!(ops.version.as_deref(), Some("0.5.7"));
+        assert_eq!(ops.entry_file, "lib/index.js");
+        assert!(ops.entry_exists);
+        assert!(ops.has_cordis_patch);
 
         let compact = &diagnostics.plugins[1];
         assert_eq!(compact.id, "dsh-live-compact");
         assert!(!compact.configured);
         assert!(!compact.directory_exists);
         assert!(!compact.has_package_json);
+        assert_eq!(compact.version, None);
+        assert_eq!(compact.entry_file, "shell.js");
+        assert!(!compact.entry_exists);
+        assert!(!compact.has_cordis_patch);
+    }
+
+    #[test]
+    fn profile_inspect_detects_enabled_plugins_ignoring_comments() {
+        let host = FakeHost::new("profile");
+        let home = host.root.join("dsh-home");
+        let profile_dir = home.join("profiles").join("desktop");
+        std::fs::create_dir_all(&profile_dir).expect("profile dir");
+        std::fs::write(
+            profile_dir.join("cordis.yml"),
+            "# name: dsh-live-compact\nplugins:\n  - name: dsh-ops\n",
+        )
+        .expect("cordis");
+
+        let inspected = benchmark_profile_inspect(
+            &host,
+            BenchmarkProfileInspectReq {
+                source_home: Some(home.to_string_lossy().into_owned()),
+            },
+        )
+        .expect("inspect");
+        assert_eq!(inspected.enabled_plugins, vec!["dsh-ops".to_string()]);
     }
 }

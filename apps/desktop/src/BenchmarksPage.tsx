@@ -161,8 +161,11 @@ function ArtifactPreview({ platform, runId, taskId, kind, path, label }: Artifac
 }
 
 
+type BenchTab = "launch" | "runs" | "settings";
+
 export function BenchmarksPage({ platform }: BenchmarksPageProps) {
   const enabled = platform.capabilities.benchmark;
+  const [activeTab, setActiveTab] = useState<BenchTab>("launch");
   const [runs, setRuns] = useState<BenchmarkRun[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedRef = useRef<string | null>(null);
@@ -341,6 +344,7 @@ export function BenchmarksPage({ platform }: BenchmarksPageProps) {
       selectedRef.current = response.runId;
       setSelectedId(response.runId);
       setCostConfirmed(false);
+      setActiveTab("runs");
       await refresh();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
@@ -443,7 +447,7 @@ export function BenchmarksPage({ platform }: BenchmarksPageProps) {
     return (
       <section className="benchmarks-page">
         <div className="check-card bench-card">
-          <h2>测试运行</h2>
+          <h2>性能测试</h2>
           <p className="bench-empty">
             基准运行需要 Tauri 桌面宿主。浏览器预览使用内存宿主，不能启动 DeepSeek Harness。
             请使用 <code>npm run tauri:dev</code>。
@@ -457,141 +461,441 @@ export function BenchmarksPage({ platform }: BenchmarksPageProps) {
   const eventLines = allEventsActive ? allEvents : detail?.events ?? [];
   const parsedEvents = parseEvents(eventLines);
   const selected = runs.find((run) => run.id === selectedId) ?? null;
+  const runningCount = runs.filter((run) => run.status === "running").length;
 
   return (
-    <section className="benchmarks-page">
-      <div className="bench-column">
-        <div className="check-card bench-card">
-          <header className="check-card-header">
-            <div>
-              <h2>发起运行</h2>
-              <p className="check-card-subtitle">真实调用已安装的 DeepSeek Harness 桌面端；会产生模型费用</p>
-            </div>
-          </header>
+    <section className="bench-workbench">
+      <header className="bench-header">
+        <div className="settings-header">
+          <h2>性能测试</h2>
+          <p>发起隔离评测任务、实时追踪运行详情与管理默认参数。</p>
+        </div>
 
-          <form
-            className="bench-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void startRun();
-            }}
+        <nav className="bench-tabs" aria-label="性能测试工作区视图">
+          <button
+            type="button"
+            className={activeTab === "launch" ? "bench-tab is-active" : "bench-tab"}
+            onClick={() => setActiveTab("launch")}
           >
-            <div className="bench-field">
-              <span className="bench-label">任务</span>
-              <div className="bench-task-grid">
-                {catalog.map((task) => (
-                  <label key={task.id} className="bench-task-option">
-                    <input
-                      type="checkbox"
-                      checked={tasks.includes(task.id)}
-                      onChange={() => toggleTask(task.id)}
-                    />
-                    <span>{task.id}</span>
-                    <span className="bench-task-title">{task.title}</span>
-                  </label>
-                ))}
+            发起运行
+          </button>
+          <button
+            type="button"
+            className={activeTab === "runs" ? "bench-tab is-active" : "bench-tab"}
+            onClick={() => setActiveTab("runs")}
+          >
+            {runningCount > 0 ? <span className="bench-tab-dot" aria-hidden="true" /> : null}
+            运行与详情
+            <span className="bench-tab-badge">{runs.length}</span>
+          </button>
+          <button
+            type="button"
+            className={activeTab === "settings" ? "bench-tab is-active" : "bench-tab"}
+            onClick={() => setActiveTab("settings")}
+          >
+            默认配置
+          </button>
+        </nav>
+      </header>
+
+      {activeTab === "launch" ? (
+        <form
+          className="bench-launch-grid"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void startRun();
+          }}
+        >
+          <section className="check-card bench-card" aria-label="选择评测任务">
+            <header className="check-card-header">
+              <div>
+                <h3>选择评测任务</h3>
+                <p className="check-card-subtitle">
+                  已选 {tasks.length} / {catalog.length} 个确定性基准任务
+                </p>
               </div>
-              {catalog.length === 0 ? (
-                <p className="bench-empty">任务目录为空；Tauri 宿主未返回 bench/tasks。</p>
-              ) : null}
               <div className="bench-inline-actions">
-                <button type="button" className="ghost-button" onClick={() => setTasks(catalog.map((task) => task.id))}>
+                <button
+                  type="button"
+                  className="ghost-button"
+                  onClick={() => setTasks(catalog.map((task) => task.id))}
+                >
                   全选
                 </button>
                 <button type="button" className="ghost-button" onClick={() => setTasks([])}>
                   清空
                 </button>
               </div>
+            </header>
+
+            <div className="bench-task-grid">
+              {catalog.map((task) => {
+                const checked = tasks.includes(task.id);
+                return (
+                  <label
+                    key={task.id}
+                    className={checked ? "bench-task-card is-selected" : "bench-task-card"}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleTask(task.id)}
+                    />
+                    <span className="bench-task-card-body">
+                      <span className="bench-task-id">{task.id}</span>
+                      <span className="bench-task-title" title={task.title}>
+                        {task.title}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
             </div>
+            {catalog.length === 0 ? (
+              <p className="bench-empty">任务目录为空；Tauri 宿主未返回 bench/tasks。</p>
+            ) : null}
+          </section>
 
-            <label className="bench-field">
-              <span className="bench-label">Agent 预设</span>
-              <select value={preset} onChange={(event) => setPreset(event.target.value)}>
-                {PRESET_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-                {PRESET_OPTIONS.some((option) => option.value === preset) ? null : (
-                  <option value={preset}>{preset}</option>
-                )}
-              </select>
-            </label>
-
-            <label className="bench-field">
-              <span className="bench-label">单任务超时（秒，留空使用任务默认）</span>
-              <input
-                type="number"
-                min="1"
-                placeholder="例如 300"
-                value={timeoutSeconds}
-                onChange={(event) => setTimeoutSeconds(event.target.value)}
-              />
-            </label>
-
-            <div className="bench-field">
-              <span className="bench-label">DSH_HOME（留空使用保存的默认 / ~/.dsh）</span>
-              <div className="bench-inline-actions">
-                <input
-                  type="text"
-                  placeholder="C:\\Users\\you\\.dsh"
-                  value={sourceHome}
-                  onChange={(event) => {
-                    setSourceHome(event.target.value);
-                    setInspect(null);
-                  }}
-                />
-                <button
-                  type="button"
-                  className="ghost-button"
-                  onClick={() => void inspectProfile()}
-                  disabled={inspecting}
-                >
-                  {inspecting ? "检测中…" : "检测 profile"}
-                </button>
-              </div>
-              {inspect ? (
-                <p className={inspect.hasCredentials ? "save-status" : "save-status is-error"}>
-                  {inspect.exists ? "home 存在" : "home 不存在"} · {inspect.hasCredentials ? "凭据就绪" : "缺少 .credentials.yaml"}
-                  {inspect.provider ? ` · ${inspect.provider}` : ""}
-                  {inspect.model ? ` / ${inspect.model}` : ""}
-                  {inspect.preset ? ` · 预设 ${inspect.preset}` : ""}
+          <section className="check-card bench-card" aria-label="运行参数与启动">
+            <header className="check-card-header">
+              <div>
+                <h3>运行参数与启动</h3>
+                <p className="check-card-subtitle">
+                  启动隔离的 DeepSeek Harness 实例；真实调用模型会产生费用
                 </p>
-              ) : null}
-              {inspectError ? <p className="bench-error">{inspectError}</p> : null}
-            </div>
+              </div>
+            </header>
 
-            <label className="bench-checkbox">
-              <input type="checkbox" checked={minimize} onChange={(event) => setMinimize(event.target.checked)} />
-              <span>最小化 DeepSeek Harness 窗口（不抢前台）</span>
-            </label>
+            <div className="bench-form">
+              <div className="bench-field-row">
+                <label className="bench-field">
+                  <span className="bench-label">Agent 预设</span>
+                  <select value={preset} onChange={(event) => setPreset(event.target.value)}>
+                    {PRESET_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>{option.label}</option>
+                    ))}
+                    {PRESET_OPTIONS.some((option) => option.value === preset) ? null : (
+                      <option value={preset}>{preset}</option>
+                    )}
+                  </select>
+                </label>
 
-            <label className="bench-checkbox">
-              <input
-                type="checkbox"
-                checked={costConfirmed}
-                onChange={(event) => setCostConfirmed(event.target.checked)}
-              />
-              <span>我确认本次运行会真实调用模型并产生费用</span>
-            </label>
+                <label className="bench-field">
+                  <span className="bench-label">单任务超时（秒）</span>
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="留空用任务默认"
+                    value={timeoutSeconds}
+                    onChange={(event) => setTimeoutSeconds(event.target.value)}
+                  />
+                </label>
+              </div>
 
-            <p className="bench-warning">
-              运行会启动一个隔离的 DSH 实例；你的常用 ~/.dsh 不会被修改。全量六任务会真实调用模型。
-            </p>
+              <div className="bench-field">
+                <span className="bench-label">DSH_HOME（留空使用默认 / ~/.dsh）</span>
+                <div className="bench-input-group">
+                  <input
+                    type="text"
+                    placeholder="C:\\Users\\you\\.dsh"
+                    value={sourceHome}
+                    onChange={(event) => {
+                      setSourceHome(event.target.value);
+                      setInspect(null);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    onClick={() => void inspectProfile()}
+                    disabled={inspecting}
+                  >
+                    {inspecting ? "检测中…" : "检测 profile"}
+                  </button>
+                </div>
+                {inspect ? (
+                  <p className={inspect.hasCredentials ? "save-status" : "save-status is-error"}>
+                    {inspect.exists ? "home 存在" : "home 不存在"} · {inspect.hasCredentials ? "凭据就绪" : "缺少 .credentials.yaml"}
+                    {inspect.provider ? ` · ${inspect.provider}` : ""}
+                    {inspect.model ? ` / ${inspect.model}` : ""}
+                    {inspect.preset ? ` · 预设 ${inspect.preset}` : ""}
+                  </p>
+                ) : null}
+                {inspectError ? <p className="bench-error">{inspectError}</p> : null}
+              </div>
 
-            {actionError ? <p className="bench-error">{actionError}</p> : null}
+              <label className="bench-checkbox">
+                <input type="checkbox" checked={minimize} onChange={(event) => setMinimize(event.target.checked)} />
+                <span>最小化 DeepSeek Harness 窗口（不抢前台）</span>
+              </label>
 
-            <div className="bench-inline-actions">
-              <button type="submit" className="primary-button" disabled={starting || !costConfirmed}>
-                {starting ? "启动中…" : "开始运行"}
+              <label className="bench-checkbox">
+                <input
+                  type="checkbox"
+                  checked={costConfirmed}
+                  onChange={(event) => setCostConfirmed(event.target.checked)}
+                />
+                <span>我确认本次运行会真实调用模型并产生费用</span>
+              </label>
+
+              <p className="bench-warning">
+                隔离运行不会修改常用 ~/.dsh。启动后将自动切换至「运行与详情」追踪进度。
+              </p>
+
+              {actionError ? <p className="bench-error">{actionError}</p> : null}
+
+              <button
+                type="submit"
+                className="primary-button bench-submit-btn"
+                disabled={starting || !costConfirmed}
+              >
+                {starting ? "启动中…" : `开始运行（${tasks.length} 个任务）`}
               </button>
             </div>
-          </form>
-        </div>
+          </section>
+        </form>
+      ) : null}
 
-        <div className="check-card bench-card">
+      {activeTab === "runs" ? (
+        <div className="bench-runs-layout">
+          <div className="check-card bench-card">
+            <header className="check-card-header">
+              <div>
+                <h3>运行历史</h3>
+                <p className="check-card-subtitle">{runs.length} 条记录</p>
+              </div>
+              <button type="button" className="ghost-button" onClick={() => void refresh()}>
+                刷新
+              </button>
+            </header>
+            {loadError ? <p className="bench-error">{loadError}</p> : null}
+            <ul className="bench-run-list">
+              {runs.map((run) => (
+                <li key={run.id}>
+                  <button
+                    type="button"
+                    className={run.id === selectedId ? "bench-run-item is-active" : "bench-run-item"}
+                    onClick={() => selectRun(run.id)}
+                  >
+                    <span className={`bench-status is-${run.status}`}>{statusLabel(run.status)}</span>
+                    <span className="bench-run-main">
+                      <span className="bench-run-tasks">{run.taskIds.join(" · ") || "—"}</span>
+                      <span className="bench-run-meta">
+                        {run.model ?? "模型未知"} · {run.preset ?? "默认预设"} · {run.passed}/{run.totalTasks} · {formatDuration(run.elapsedMs)}
+                      </span>
+                    </span>
+                    <span className="bench-run-time">{formatTime(run.startedAt)}</span>
+                  </button>
+                </li>
+              ))}
+              {runs.length === 0 ? <li className="bench-empty">还没有运行记录</li> : null}
+            </ul>
+          </div>
+
+          <div className="check-card bench-card bench-detail">
+            <header className="check-card-header">
+              <div>
+                <h3>运行详情</h3>
+                <p className="check-card-subtitle">
+                  {selected ? `${selected.id} · ${statusLabel(selected.status)}` : "选择一条运行记录"}
+                </p>
+              </div>
+              <div className="bench-inline-actions">
+                {selected?.status === "running" ? (
+                  <button type="button" className="danger-button" onClick={() => void cancelRun()}>
+                    取消
+                  </button>
+                ) : null}
+                {selected ? (
+                  <button type="button" className="ghost-button" onClick={() => void deleteRun()}>
+                    删除记录
+                  </button>
+                ) : null}
+                {selected ? (
+                  <button type="button" className="ghost-button" onClick={() => void openDirectory()}>
+                    打开目录
+                  </button>
+                ) : null}
+                {selected && selected.status !== "running" ? (
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    onClick={() => void exportSessions()}
+                    disabled={exporting}
+                    title="把该运行的 session 镜像进 DSH home；需先关闭 DeepSeek Harness 桌面端"
+                  >
+                    {exporting ? "导出中…" : "导出 Session"}
+                  </button>
+                ) : null}
+              </div>
+            </header>
+
+            {selected ? (
+              <>
+                <div className="bench-summary">
+                  <div><span>状态</span><strong>{statusLabel(selected.status)}</strong></div>
+                  <div><span>模型</span><strong>{selected.model ?? "—"}</strong></div>
+                  <div><span>预设</span><strong>{selected.preset ?? "—"}</strong></div>
+                  <div><span>通过</span><strong>{selected.passed}/{selected.totalTasks}</strong></div>
+                  <div><span>耗时</span><strong>{formatDuration(selected.elapsedMs)}</strong></div>
+                  <div><span>DSH</span><strong>{selected.appVersion ?? "—"}</strong></div>
+                </div>
+                {selected.totalTasks > 0 ? (
+                  <div className="bench-progress-wrap" aria-label="任务通过进度">
+                    <div className="bench-progress-bar">
+                      <span
+                        className="bench-progress-pass"
+                        style={{ width: `${(selected.passed / selected.totalTasks) * 100}%` }}
+                      />
+                      <span
+                        className="bench-progress-fail"
+                        style={{ width: `${(selected.failed / selected.totalTasks) * 100}%` }}
+                      />
+                    </div>
+                    <span className="bench-progress-label">
+                      {Math.round((selected.passed / selected.totalTasks) * 100)}% 通过
+                    </span>
+                  </div>
+                ) : null}
+              </>
+            ) : null}
+
+            {exportMessage ? <p className="save-status">{exportMessage}</p> : null}
+            {exportError ? <p className="bench-error">{exportError}</p> : null}
+
+            {selected?.artifactDir ? (
+              <p className="bench-path">
+                <span>产物</span>
+                <code title={selected.artifactDir}>{selected.artifactDir}</code>
+              </p>
+            ) : null}
+
+            {selected?.error ? <p className="bench-error">{selected.error}</p> : null}
+
+            {detail?.tasks.length ? (
+              <div className="bench-task-results">
+                {detail.tasks.map((task) => (
+                  <article key={task.taskId} className={`bench-result ${taskClass(task)}`}>
+                    <header className="bench-result-header">
+                      <div>
+                        <h4>{task.title || task.taskId}</h4>
+                        <p className="bench-result-meta">
+                          {task.taskId} · {formatDuration(task.elapsedMs)} · {formatTokens(task.totalTokens)} tok ·
+                          {" "}{task.turns} 轮 / {task.steps} 步
+                          {task.attempts.length > 1
+                            ? ` · ${task.passedCount}/${task.attempts.length} 次通过`
+                            : ""}
+                        </p>
+                      </div>
+                      <span className="bench-verdict">{taskVerdict(task)}</span>
+                    </header>
+                    {task.prompt ? (
+                      <details className="bench-prompt">
+                        <summary>Prompt</summary>
+                        <pre>{task.prompt}</pre>
+                      </details>
+                    ) : null}
+                    <ul className="bench-check-list">
+                      {task.verify.checks.map((check, index) => (
+                        <li key={`${check.type}-${index}`} className={check.passed ? "bench-check is-pass" : "bench-check is-fail"}>
+                          <span className="bench-check-mark">{check.passed ? "✓" : "✗"}</span>
+                          <span className="bench-check-name">{check.type}{check.path ? ` ${check.path}` : ""}</span>
+                          <span className="bench-check-detail">{check.detail}</span>
+                        </li>
+                      ))}
+                      {task.verify.checks.length === 0 ? <li className="bench-empty">没有检查记录</li> : null}
+                    </ul>
+                    {task.transcriptPath ? (
+                      <ArtifactPreview
+                        platform={platform}
+                        runId={selected?.id ?? ""}
+                        taskId={task.taskId}
+                        kind="transcript"
+                        label="Transcript"
+                      />
+                    ) : null}
+                    {task.verify.checks
+                      .filter((check) => check.path !== null && check.path !== "")
+                      .map((check, index) => (
+                        <ArtifactPreview
+                          key={`${check.type}-${check.path}-${index}`}
+                          platform={platform}
+                          runId={selected?.id ?? ""}
+                          taskId={task.taskId}
+                          kind="answer"
+                          path={check.path ?? undefined}
+                          label={`文件预览 ${check.path ?? ""}`}
+                        />
+                      ))}
+                    {task.error ? <p className="bench-error">{task.error}</p> : null}
+                    <details className="bench-paths">
+                      <summary>路径</summary>
+                      <pre>{[
+                        `workspace: ${task.workspace}`,
+                        `session: ${task.sessionPath ?? "—"}`,
+                        `transcript: ${task.transcriptPath || "—"}`,
+                      ].join("\n")}</pre>
+                    </details>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <p className="bench-empty">
+                {selected?.status === "running"
+                  ? "运行中；任务结果会在 runner 结束后导入。"
+                  : selected ? "没有任务结果" : "选择左侧运行记录查看详情。"}
+              </p>
+            )}
+
+            {parsedEvents.length > 0 ? (
+              <details className="bench-events" open={selected?.status === "running"}>
+                <summary>
+                  事件（{parsedEvents.length}
+                  {allEventsActive ? "，完整历史" : "，最近 200 条"}）
+                </summary>
+                <ul>
+                  {parsedEvents.map((event, index) => {
+                    const tone = eventKindTone(event.kind);
+                    return (
+                      <li key={`${event.kind}-${index}`}>
+                        <span className="bench-event-time">{formatTime(event.at ?? null)}</span>
+                        <span className={tone ? `bench-event-kind ${tone}` : "bench-event-kind"}>
+                          {event.kind}
+                        </span>
+                        {event.taskId ? <span className="bench-event-task">{event.taskId}</span> : null}
+                        {event.detail ? <span className="bench-event-detail">{event.detail}</span> : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+                {selected ? (
+                  <div className="bench-inline-actions">
+                    <button
+                      type="button"
+                      className="ghost-button"
+                      onClick={() => void loadAllEvents()}
+                      disabled={loadingEvents || allEventsActive}
+                    >
+                      {loadingEvents
+                        ? "加载中…"
+                        : allEventsActive
+                          ? "已显示完整历史"
+                          : "加载全部事件（最多 5000 条）"}
+                    </button>
+                  </div>
+                ) : null}
+              </details>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {activeTab === "settings" ? (
+        <div className="check-card bench-card bench-settings-card">
           <header className="check-card-header">
             <div>
-              <h2>运行设置</h2>
-              <p className="check-card-subtitle">持久化到配置文件；新运行使用这些默认值</p>
+              <h3>默认运行配置</h3>
+              <p className="check-card-subtitle">持久化到配置文件；新发起的运行会使用这些默认值</p>
             </div>
           </header>
 
@@ -602,93 +906,99 @@ export function BenchmarksPage({ platform }: BenchmarksPageProps) {
               void saveSettings();
             }}
           >
-            <label className="bench-field">
-              <span className="bench-label">默认 DSH_HOME（留空 = ~/.dsh）</span>
-              <input
-                type="text"
-                placeholder="C:\\Users\\you\\.dsh"
-                value={settingsDraft.sourceHome ?? ""}
-                onChange={(event) => updateSettingsDraft({
-                  sourceHome: event.target.value === "" ? null : event.target.value,
-                })}
-              />
-            </label>
+            <div className="bench-field-row">
+              <label className="bench-field">
+                <span className="bench-label">默认 DSH_HOME（留空 = ~/.dsh）</span>
+                <input
+                  type="text"
+                  placeholder="C:\\Users\\you\\.dsh"
+                  value={settingsDraft.sourceHome ?? ""}
+                  onChange={(event) => updateSettingsDraft({
+                    sourceHome: event.target.value === "" ? null : event.target.value,
+                  })}
+                />
+              </label>
 
-            <label className="bench-field">
-              <span className="bench-label">默认 Agent 预设</span>
-              <select
-                value={settingsDraft.defaultPreset ?? ""}
-                onChange={(event) => updateSettingsDraft({
-                  defaultPreset: event.target.value === "" ? null : event.target.value,
-                })}
-              >
-                <option value="">未设置</option>
-                {PRESET_OPTIONS.filter((option) => option.value !== "").map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-                {settingsDraft.defaultPreset !== null
-                  && !PRESET_OPTIONS.some((option) => option.value === settingsDraft.defaultPreset) ? (
-                    <option value={settingsDraft.defaultPreset}>{settingsDraft.defaultPreset}</option>
-                  ) : null}
-              </select>
-            </label>
+              <label className="bench-field">
+                <span className="bench-label">默认 Agent 预设</span>
+                <select
+                  value={settingsDraft.defaultPreset ?? ""}
+                  onChange={(event) => updateSettingsDraft({
+                    defaultPreset: event.target.value === "" ? null : event.target.value,
+                  })}
+                >
+                  <option value="">未设置</option>
+                  {PRESET_OPTIONS.filter((option) => option.value !== "").map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                  {settingsDraft.defaultPreset !== null
+                    && !PRESET_OPTIONS.some((option) => option.value === settingsDraft.defaultPreset) ? (
+                      <option value={settingsDraft.defaultPreset}>{settingsDraft.defaultPreset}</option>
+                    ) : null}
+                </select>
+              </label>
+            </div>
 
-            <label className="bench-field">
-              <span className="bench-label">默认单任务超时（秒，留空使用任务默认）</span>
-              <input
-                type="number"
-                min="1"
-                placeholder="例如 300"
-                value={settingsTimeoutSeconds}
-                onChange={(event) => setSettingsTimeoutSeconds(event.target.value)}
-              />
-            </label>
+            <div className="bench-field-row">
+              <label className="bench-field">
+                <span className="bench-label">默认单任务超时（秒，留空用任务默认）</span>
+                <input
+                  type="number"
+                  min="1"
+                  placeholder="例如 300"
+                  value={settingsTimeoutSeconds}
+                  onChange={(event) => setSettingsTimeoutSeconds(event.target.value)}
+                />
+              </label>
 
-            <label className="bench-field">
-              <span className="bench-label">保留运行记录（0 = 不清理）</span>
-              <input
-                type="number"
-                min="0"
-                max="1000"
-                value={settingsDraft.retainRuns}
-                onChange={(event) => updateSettingsDraft({
-                  retainRuns: Math.max(0, Math.min(1000, Number(event.target.value) || 0)),
-                })}
-              />
-            </label>
+              <label className="bench-field">
+                <span className="bench-label">保留运行记录（0 = 不清理）</span>
+                <input
+                  type="number"
+                  min="0"
+                  max="1000"
+                  value={settingsDraft.retainRuns}
+                  onChange={(event) => updateSettingsDraft({
+                    retainRuns: Math.max(0, Math.min(1000, Number(event.target.value) || 0)),
+                  })}
+                />
+              </label>
+            </div>
 
             <details className="bench-paths">
               <summary>高级路径</summary>
-              <label className="bench-field">
-                <span className="bench-label">DSH 可执行文件（留空由启动器解析）</span>
-                <input
-                  type="text"
-                  value={settingsDraft.dshExe ?? ""}
-                  onChange={(event) => updateSettingsDraft({
-                    dshExe: event.target.value === "" ? null : event.target.value,
-                  })}
-                />
-              </label>
-              <label className="bench-field">
-                <span className="bench-label">Runner 脚本（留空使用 tools/bench/run.ts）</span>
-                <input
-                  type="text"
-                  value={settingsDraft.runnerPath ?? ""}
-                  onChange={(event) => updateSettingsDraft({
-                    runnerPath: event.target.value === "" ? null : event.target.value,
-                  })}
-                />
-              </label>
-              <label className="bench-field">
-                <span className="bench-label">产物根目录（留空使用 app data/bench/runs）</span>
-                <input
-                  type="text"
-                  value={settingsDraft.artifactRoot ?? ""}
-                  onChange={(event) => updateSettingsDraft({
-                    artifactRoot: event.target.value === "" ? null : event.target.value,
-                  })}
-                />
-              </label>
+              <div className="bench-form">
+                <label className="bench-field">
+                  <span className="bench-label">DSH 可执行文件（留空由启动器解析）</span>
+                  <input
+                    type="text"
+                    value={settingsDraft.dshExe ?? ""}
+                    onChange={(event) => updateSettingsDraft({
+                      dshExe: event.target.value === "" ? null : event.target.value,
+                    })}
+                  />
+                </label>
+                <label className="bench-field">
+                  <span className="bench-label">Runner 脚本（留空使用 tools/bench/run.ts）</span>
+                  <input
+                    type="text"
+                    value={settingsDraft.runnerPath ?? ""}
+                    onChange={(event) => updateSettingsDraft({
+                      runnerPath: event.target.value === "" ? null : event.target.value,
+                    })}
+                  />
+                </label>
+                <label className="bench-field">
+                  <span className="bench-label">产物根目录（留空使用 app data/bench/runs）</span>
+                  <input
+                    type="text"
+                    value={settingsDraft.artifactRoot ?? ""}
+                    onChange={(event) => updateSettingsDraft({
+                      artifactRoot: event.target.value === "" ? null : event.target.value,
+                    })}
+                  />
+                </label>
+              </div>
             </details>
 
             {settingsError ? <p className="bench-error">{settingsError}</p> : null}
@@ -701,239 +1011,7 @@ export function BenchmarksPage({ platform }: BenchmarksPageProps) {
             </div>
           </form>
         </div>
-
-        <div className="check-card bench-card">
-          <header className="check-card-header">
-            <div>
-              <h2>运行历史</h2>
-              <p className="check-card-subtitle">{runs.length} 条记录</p>
-            </div>
-            <button type="button" className="ghost-button" onClick={() => void refresh()}>
-              刷新
-            </button>
-          </header>
-          {loadError ? <p className="bench-error">{loadError}</p> : null}
-          <ul className="bench-run-list">
-            {runs.map((run) => (
-              <li key={run.id}>
-                <button
-                  type="button"
-                  className={run.id === selectedId ? "bench-run-item is-active" : "bench-run-item"}
-                  onClick={() => selectRun(run.id)}
-                >
-                  <span className={`bench-status is-${run.status}`}>{statusLabel(run.status)}</span>
-                  <span className="bench-run-main">
-                    <span className="bench-run-tasks">{run.taskIds.join(" · ") || "—"}</span>
-                    <span className="bench-run-meta">
-                      {run.model ?? "模型未知"} · {run.preset ?? "默认预设"} · {run.passed}/{run.totalTasks} · {formatDuration(run.elapsedMs)}
-                    </span>
-                  </span>
-                  <span className="bench-run-time">{formatTime(run.startedAt)}</span>
-                </button>
-              </li>
-            ))}
-            {runs.length === 0 ? <li className="bench-empty">还没有运行记录</li> : null}
-          </ul>
-        </div>
-      </div>
-
-      <div className="bench-column">
-        <div className="check-card bench-card bench-detail">
-          <header className="check-card-header">
-            <div>
-              <h2>运行详情</h2>
-              <p className="check-card-subtitle">
-                {selected ? `${selected.id} · ${statusLabel(selected.status)}` : "选择一条运行记录"}
-              </p>
-            </div>
-            <div className="bench-inline-actions">
-              {selected?.status === "running" ? (
-                <button type="button" className="danger-button" onClick={() => void cancelRun()}>
-                  取消
-                </button>
-              ) : null}
-              {selected ? (
-                <button type="button" className="ghost-button" onClick={() => void deleteRun()}>
-                  删除记录
-                </button>
-              ) : null}
-              {selected ? (
-                <button type="button" className="ghost-button" onClick={() => void openDirectory()}>
-                  打开目录
-                </button>
-              ) : null}
-              {selected && selected.status !== "running" ? (
-                <button
-                  type="button"
-                  className="ghost-button"
-                  onClick={() => void exportSessions()}
-                  disabled={exporting}
-                  title="把该运行的 session 镜像进 DSH home；需先关闭 DeepSeek Harness 桌面端"
-                >
-                  {exporting ? "导出中…" : "导出 Session"}
-                </button>
-              ) : null}
-            </div>
-          </header>
-
-          {selected ? (
-            <>
-              <div className="bench-summary">
-                <div><span>状态</span><strong>{statusLabel(selected.status)}</strong></div>
-                <div><span>模型</span><strong>{selected.model ?? "—"}</strong></div>
-                <div><span>预设</span><strong>{selected.preset ?? "—"}</strong></div>
-                <div><span>通过</span><strong>{selected.passed}/{selected.totalTasks}</strong></div>
-                <div><span>耗时</span><strong>{formatDuration(selected.elapsedMs)}</strong></div>
-                <div><span>DSH</span><strong>{selected.appVersion ?? "—"}</strong></div>
-              </div>
-              {selected.totalTasks > 0 ? (
-                <div className="bench-progress-wrap" aria-label="任务通过进度">
-                  <div className="bench-progress-bar">
-                    <span
-                      className="bench-progress-pass"
-                      style={{ width: `${(selected.passed / selected.totalTasks) * 100}%` }}
-                    />
-                    <span
-                      className="bench-progress-fail"
-                      style={{ width: `${(selected.failed / selected.totalTasks) * 100}%` }}
-                    />
-                  </div>
-                  <span className="bench-progress-label">
-                    {Math.round((selected.passed / selected.totalTasks) * 100)}% 通过
-                  </span>
-                </div>
-              ) : null}
-            </>
-          ) : null}
-
-          {exportMessage ? <p className="save-status">{exportMessage}</p> : null}
-          {exportError ? <p className="bench-error">{exportError}</p> : null}
-
-          {selected?.artifactDir ? (
-            <p className="bench-path">
-              <span>产物</span>
-              <code title={selected.artifactDir}>{selected.artifactDir}</code>
-            </p>
-          ) : null}
-
-          {selected?.error ? <p className="bench-error">{selected.error}</p> : null}
-
-          {detail?.tasks.length ? (
-            <div className="bench-task-results">
-              {detail.tasks.map((task) => (
-                <article key={task.taskId} className={`bench-result ${taskClass(task)}`}>
-                  <header className="bench-result-header">
-                    <div>
-                      <h3>{task.title || task.taskId}</h3>
-                      <p className="bench-result-meta">
-                        {task.taskId} · {formatDuration(task.elapsedMs)} · {formatTokens(task.totalTokens)} tok ·
-                        {" "}{task.turns} 轮 / {task.steps} 步
-                        {task.attempts.length > 1
-                          ? ` · ${task.passedCount}/${task.attempts.length} 次通过`
-                          : ""}
-                      </p>
-                    </div>
-                    <span className="bench-verdict">{taskVerdict(task)}</span>
-                  </header>
-                  {task.prompt ? (
-                    <details className="bench-prompt">
-                      <summary>Prompt</summary>
-                      <pre>{task.prompt}</pre>
-                    </details>
-                  ) : null}
-                  <ul className="bench-check-list">
-                    {task.verify.checks.map((check, index) => (
-                      <li key={`${check.type}-${index}`} className={check.passed ? "bench-check is-pass" : "bench-check is-fail"}>
-                        <span className="bench-check-mark">{check.passed ? "✓" : "✗"}</span>
-                        <span className="bench-check-name">{check.type}{check.path ? ` ${check.path}` : ""}</span>
-                        <span className="bench-check-detail">{check.detail}</span>
-                      </li>
-                    ))}
-                    {task.verify.checks.length === 0 ? <li className="bench-empty">没有检查记录</li> : null}
-                  </ul>
-                  {task.transcriptPath ? (
-                    <ArtifactPreview
-                      platform={platform}
-                      runId={selected?.id ?? ""}
-                      taskId={task.taskId}
-                      kind="transcript"
-                      label="Transcript"
-                    />
-                  ) : null}
-                  {task.verify.checks
-                    .filter((check) => check.path !== null && check.path !== "")
-                    .map((check, index) => (
-                      <ArtifactPreview
-                        key={`${check.type}-${check.path}-${index}`}
-                        platform={platform}
-                        runId={selected?.id ?? ""}
-                        taskId={task.taskId}
-                        kind="answer"
-                        path={check.path ?? undefined}
-                        label={`文件预览 ${check.path ?? ""}`}
-                      />
-                    ))}
-                  {task.error ? <p className="bench-error">{task.error}</p> : null}
-                  <details className="bench-paths">
-                    <summary>路径</summary>
-                    <pre>{[
-                      `workspace: ${task.workspace}`,
-                      `session: ${task.sessionPath ?? "—"}`,
-                      `transcript: ${task.transcriptPath || "—"}`,
-                    ].join("\n")}</pre>
-                  </details>
-                </article>
-              ))}
-            </div>
-          ) : (
-            <p className="bench-empty">
-              {selected?.status === "running"
-                ? "运行中；任务结果会在 runner 结束后导入。"
-                : selected ? "没有任务结果" : "选择左侧运行记录查看详情。"}
-            </p>
-          )}
-
-          {parsedEvents.length > 0 ? (
-            <details className="bench-events" open={selected?.status === "running"}>
-              <summary>
-                事件（{parsedEvents.length}
-                {allEventsActive ? "，完整历史" : "，最近 200 条"}）
-              </summary>
-              <ul>
-                {parsedEvents.map((event, index) => {
-                  const tone = eventKindTone(event.kind);
-                  return (
-                    <li key={`${event.kind}-${index}`}>
-                      <span className="bench-event-time">{formatTime(event.at ?? null)}</span>
-                      <span className={tone ? `bench-event-kind ${tone}` : "bench-event-kind"}>
-                        {event.kind}
-                      </span>
-                      {event.taskId ? <span className="bench-event-task">{event.taskId}</span> : null}
-                      {event.detail ? <span className="bench-event-detail">{event.detail}</span> : null}
-                    </li>
-                  );
-                })}
-              </ul>
-              {selected ? (
-                <div className="bench-inline-actions">
-                  <button
-                    type="button"
-                    className="ghost-button"
-                    onClick={() => void loadAllEvents()}
-                    disabled={loadingEvents || allEventsActive}
-                  >
-                    {loadingEvents
-                      ? "加载中…"
-                      : allEventsActive
-                        ? "已显示完整历史"
-                        : "加载全部事件（最多 5000 条）"}
-                  </button>
-                </div>
-              ) : null}
-            </details>
-          ) : null}
-        </div>
-      </div>
+      ) : null}
     </section>
   );
 }

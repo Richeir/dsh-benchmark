@@ -17,7 +17,7 @@ interface SourceSelection {
 }
 
 const DEFAULT_SETTINGS: Settings = {
-  theme: "system",
+  theme: "dark",
   dshOpsSourceDir: null,
   dshLiveCompactSourceDir: null,
 };
@@ -26,14 +26,14 @@ const SOURCE_SELECTIONS: readonly SourceSelection[] = [
   {
     field: "dshOpsSourceDir",
     heading: "dsh-ops",
-    description: "指定本地 dsh-ops 源代码目录，供插件测试与诊断读取源码。",
+    description: "插件测试与诊断源码目录",
     label: "本地 dsh-ops 源代码目录",
     title: "选择本地 dsh-ops 源代码目录",
   },
   {
     field: "dshLiveCompactSourceDir",
     heading: "dsh-live-compact",
-    description: "指定本地 dsh-live-compact 源代码目录，供实时压缩流程读取源码。",
+    description: "实时压缩流程源码目录",
     label: "本地 dsh-live-compact 源代码目录",
     title: "选择本地 dsh-live-compact 源代码目录",
   },
@@ -133,93 +133,98 @@ export function SettingsPage({ platform }: SettingsPageProps) {
   }
 
   return (
-    <div className="settings-page">
+    <div className="settings-page settings-compact-page">
       <header className="settings-header">
         <h2>设置</h2>
-        <p>查看应用配置与运行设置。</p>
+        <p>管理插件源码目录与本地配置存储。</p>
       </header>
 
-      {SOURCE_SELECTIONS.map((selection) => {
-        const value = settings?.[selection.field];
-        const busy = picking === selection.field;
-        const result = pickResult?.field === selection.field ? pickResult : null;
-
-        return (
-          <section
-            key={selection.field}
-            className="settings-card"
-            aria-label={`${selection.heading} 设置`}
-          >
-            <header className="settings-card-header">
-              <div>
-                <h3>{selection.heading}</h3>
-                <p>{selection.description}</p>
-              </div>
-            </header>
-
-            <div className="settings-row">
-              <div className="settings-row-info">
-                <span className="settings-label">{selection.label}</span>
-                {value ? (
-                  <code className="settings-path" title={value}>
-                    {value}
-                  </code>
-                ) : (
-                  <span className="settings-muted">未设置</span>
-                )}
-              </div>
-              <button
-                className="primary-button"
-                onClick={() => void pickSourceDir(selection)}
-                disabled={picking !== null}
-              >
-                {busy ? "选择中…" : value ? "更换目录" : "选择目录"}
-              </button>
-            </div>
-
-            {result ? (
-              <p className={result.error ? "save-status is-error" : "save-status"}>
-                {result.text}
-              </p>
-            ) : null}
-          </section>
-        );
-      })}
-
-      <section className="settings-card" aria-label="配置存储">
-        <header className="settings-card-header">
-          <div>
-            <h3>配置存储</h3>
-            <p>桌面宿主把配置持久化到用户主目录下的 JSON 文件。</p>
-          </div>
-        </header>
-
-        <div className="settings-row">
-          <div className="settings-row-info">
-            <span className="settings-label">配置目录</span>
-            {info?.path ? (
-              <code className="settings-path" title={info.path}>
-                {info.path}
-              </code>
-            ) : info ? (
-              <span className="settings-muted">浏览器预览不写入本地配置</span>
-            ) : (
-              <span className="settings-muted">正在读取…</span>
-            )}
-          </div>
-          <button
-            className="primary-button"
-            onClick={() => void openDirectory()}
-            disabled={!info?.directory || opening}
-          >
-            {opening ? "打开中…" : "打开目录"}
-          </button>
+      <section className="settings-card" aria-label="插件源码目录">
+        <div className="settings-section-head">
+          <h3>插件源码目录</h3>
+          <span>供诊断与测试读取本地仓库，不会修改源码</span>
         </div>
 
-        {loadError ? <p className="check-error">读取失败：{loadError}</p> : null}
-        {openMessage ? (
-          <p className={openError ? "save-status is-error" : "save-status"}>{openMessage}</p>
-        ) : null}
+        <div className="settings-list">
+          {SOURCE_SELECTIONS.map((selection) => {
+            const value = settings?.[selection.field];
+            const busy = picking === selection.field;
+            const result = pickResult?.field === selection.field ? pickResult : null;
+
+            return (
+              <div
+                key={selection.field}
+                className="settings-item"
+                aria-label={`${selection.heading} 设置`}
+              >
+                <div className="settings-item-main">
+                  <div className="settings-item-head">
+                    <span className="settings-item-title">{selection.heading}</span>
+                    <span className="settings-item-desc">{selection.description}</span>
+                    {result ? (
+                      <span className={result.error ? "save-status is-error" : "save-status"}>
+                        {result.text}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="settings-item-value">
+                    {value ? (
+                      <code className="settings-path" title={value}>
+                        {value}
+                      </code>
+                    ) : (
+                      <span className="settings-muted">未设置</span>
+                    )}
+                  </div>
+                </div>
+                <button
+                  className="ghost-button settings-action-btn"
+                  onClick={() => void pickSourceDir(selection)}
+                  disabled={picking !== null}
+                >
+                  {busy ? "选择中…" : value ? "更换目录" : "选择目录"}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="settings-card" aria-label="配置存储">
+        <div className="settings-list">
+          <div className="settings-item">
+            <div className="settings-item-main">
+              <div className="settings-item-head">
+                <span className="settings-item-title">配置存储</span>
+                <span className="settings-item-desc">本地 JSON 配置目录</span>
+                {openMessage ? (
+                  <span className={openError ? "save-status is-error" : "save-status"}>
+                    {openMessage}
+                  </span>
+                ) : null}
+              </div>
+              <div className="settings-item-value">
+                {info?.path ? (
+                  <code className="settings-path" title={info.path}>
+                    {info.path}
+                  </code>
+                ) : info ? (
+                  <span className="settings-muted">浏览器预览不写入本地配置</span>
+                ) : (
+                  <span className="settings-muted">正在读取…</span>
+                )}
+              </div>
+              {loadError ? <p className="check-error">读取失败：{loadError}</p> : null}
+            </div>
+            <button
+              className="ghost-button settings-action-btn"
+              onClick={() => void openDirectory()}
+              disabled={!info?.directory || opening}
+            >
+              {opening ? "打开中…" : "打开目录"}
+            </button>
+          </div>
+        </div>
       </section>
     </div>
   );

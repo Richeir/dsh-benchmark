@@ -55,7 +55,7 @@ export function PerformancePage({ platform }: PerformancePageProps) {
     return (
       <div className="settings-page">
         <header className="settings-header">
-          <h2>性能测试</h2>
+          <h2>运行记录</h2>
           <p>历史运行聚合：每个任务的通过率、平均耗时与 token 用量。</p>
         </header>
         <section className="check-card">
@@ -85,7 +85,7 @@ export function PerformancePage({ platform }: PerformancePageProps) {
   return (
     <div className="settings-page perf-page">
       <header className="settings-header">
-        <h2>性能测试</h2>
+        <h2>运行记录</h2>
         <p>历史运行聚合：每个任务的通过率、平均耗时与 token 用量。</p>
       </header>
 

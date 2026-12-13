@@ -7,4 +7,4 @@ export type PluginStatus = { id: string, name: string,
 /**
  * Source directory from settings; absent means not configured.
  */
-sourceDir: string | null, configured: boolean, directoryExists: boolean, hasPackageJson: boolean, };
+sourceDir: string | null, configured: boolean, directoryExists: boolean, hasPackageJson: boolean, version: string | null, entryFile: string, entryExists: boolean, hasCordisPatch: boolean, };

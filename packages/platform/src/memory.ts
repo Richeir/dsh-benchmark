@@ -35,7 +35,7 @@ export function createMemoryPlatform(): Platform {
   });
 
   let settings: Settings = {
-    theme: "system",
+    theme: "dark",
     dshOpsSourceDir: null,
     dshLiveCompactSourceDir: null,
   };
@@ -53,7 +53,7 @@ export function createMemoryPlatform(): Platform {
     return { model, change, updateSource: { type: "window", label: "memory" } };
   }
 
-  function pluginStatus(id: string, sourceDir: string | null): PluginStatus {
+  function pluginStatus(id: string, sourceDir: string | null, entryFile: string): PluginStatus {
     return {
       id,
       name: id,
@@ -61,6 +61,10 @@ export function createMemoryPlatform(): Platform {
       configured: sourceDir !== null,
       directoryExists: false,
       hasPackageJson: false,
+      version: null,
+      entryFile,
+      entryExists: false,
+      hasCordisPatch: false,
     };
   }
 
@@ -158,6 +162,8 @@ export function createMemoryPlatform(): Platform {
               ["git", "Git"],
               ["dsh", "dsh"],
               ["cargo", "Cargo"],
+              ["pwsh", "PowerShell 7"],
+              ["bash", "Bash"],
             ].map(([id, name]) => ({
               id,
               name,
@@ -170,9 +176,10 @@ export function createMemoryPlatform(): Platform {
         case "plugin_diagnostics":
           return {
             plugins: [
-              pluginStatus("dsh-ops", settings.dshOpsSourceDir),
-              pluginStatus("dsh-live-compact", settings.dshLiveCompactSourceDir),
+              pluginStatus("dsh-ops", settings.dshOpsSourceDir, "lib/index.js"),
+              pluginStatus("dsh-live-compact", settings.dshLiveCompactSourceDir, "shell.js"),
             ],
+            envWarnings: [],
           } satisfies PluginDiagnostics as T;
 
         case "benchmark_run_list":

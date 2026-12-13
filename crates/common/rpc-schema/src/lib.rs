@@ -175,6 +175,8 @@ pub struct BenchmarkProfileInspect {
     pub provider: Option<String>,
     pub model: Option<String>,
     pub preset: Option<String>,
+    pub enabled_plugins: Vec<String>,
+    pub desktop_cli_path: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -313,12 +315,17 @@ pub struct PluginStatus {
     pub configured: bool,
     pub directory_exists: bool,
     pub has_package_json: bool,
+    pub version: Option<String>,
+    pub entry_file: String,
+    pub entry_exists: bool,
+    pub has_cordis_patch: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginDiagnostics {
     pub plugins: Vec<PluginStatus>,
+    pub env_warnings: Vec<String>,
 }
 
 /// One line of the runner's `events.ndjson`, delivered to the UI as
