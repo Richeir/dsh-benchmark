@@ -1,7 +1,7 @@
 # 开发、测试与排障
 
-> 状态：2026-11-22  
-> 适用：开发机与测试机；CI 尚未配置，命令可逐条搬进流水线。  
+> 状态：2026-12-13  
+> 适用：开发机与测试机；CI 已配置（`.github/workflows/ci.yml`）：绑定漂移 + typecheck/build + Vitest + bench 测试 + cargo 测试，三平台。  
 > 相关：[架构](architecture.md) · [基准任务与 runner](BENCHMARK_TASKS.md) · [基准运行集成](BENCHMARK_APP_INTEGRATION.md)
 
 ---
@@ -47,20 +47,23 @@ npm run check             # 前端 typecheck + store typecheck + 两个 bench ty
 
 它跑 typecheck、build、cargo check 和 `ModelStore` Vitest；不跑 bench 与 cargo 测试，那些见下一节。
 
+其他验证入口：`npm run e2e`（无头 UI E2E，需要 Edge/Chromium，可用 `E2E_EXE` 覆盖）、`npm run perf:baseline`（性能基线快照，写 `target/perf-baseline.json`）、`npm run bench:test`、`cargo test --workspace`。
+
 ---
 
 ## 3. 测试
 
 | 命令 | 覆盖 | 备注 |
 |---|---|---|
-| `npm run bench:test` | 夹具、任务 schema、判卷、runner 协议 | 2026-11-22 实测 **32 passed**。 |
-| `cargo test --workspace` | 迁移、outbox、命令层、supervisor、preflight | supervisor 集成测试只在 Windows 编译和运行，并会 spawn `node`。 |
-| `cargo test -p app-core -p app-commands -p bench-runner -p app-rpc-schema --jobs 1` | 同上，避开 Tauri 壳的测试二进制链接 | 2026-11-22 实测 **30 passed**。若整仓测试遇到页面文件不足，用这条。 |
+| `npm run bench:test` | 夹具、任务 schema、判卷、runner 协议与聚合判级 | 2026-12-13 实测 **33 passed**。 |
+| `cargo test --workspace` | outbox、命令层、supervisor、preflight、日志 | 2026-12-13 实测 **38 passed**。supervisor 集成测试只在 Windows 编译运行并 spawn `node`；unix 进程组取消测试只在 macOS/Linux 运行。 |
+| `cargo test -p app-core -p app-commands -p bench-runner -p app-rpc-schema --jobs 1` | 同上，避开 Tauri 壳的测试二进制链接 | 2026-12-13 实测 **36 passed**。若整仓测试遇到页面文件不足，用这条。 |
 | `npm run bench:typecheck` | `bench/` 与共享夹具 | `tsc -p bench/tsconfig.json`。 |
-| `npm run bench:desktop:typecheck` | `tools/bench/` 与 `tools/spikes/` | `tsc -p tools/bench/tsconfig.json`。 |
-| `npm run typecheck` | React/TS 前端 | 类型检查与构建；无 Tauri E2E。 |
+| `npm run bench:desktop:typecheck` | `tools/bench/`、`tools/spikes/`、`tools/perf/`、`tools/e2e/` | `tsc -p tools/bench/tsconfig.json`。 |
+| `npm run typecheck` | React/TS 前端 | 类型检查与构建。 |
 | `npm run typecheck:store` | `packages/model-store` 源码与测试 | `tsc -p packages/model-store/tsconfig.json`。 |
-| `npm run test` | `ModelStore` reducer（Vitest） | 2026-12-13 实测 **12 passed**。Tauri E2E 仍缺。 |
+| `npm run test` | `ModelStore` reducer（Vitest） | 2026-12-13 实测 **5 passed**。 |
+| `npm run e2e` | 无头 UI E2E（Vite dev server + 内存宿主） | 2026-12-13 实测 **8/8 步通过**；Tauri 窗口 E2E 仍缺。 |
 
 几条约束：
 
@@ -101,6 +104,8 @@ npm run check             # 前端 typecheck + store typecheck + 两个 bench ty
 | `uia-probe.ps1` | Windows UIA：windows/tree/find/invoke/value，原生对话框/菜单的兜底。 |
 | `focus.ps1` | 前台激活窗口；截图前需要窗口可见时使用。 |
 | `tools/bench/mirror.ts` | 把一个 sweep 镜像到用户 `~/.dsh` 的 Session 列表；手动操作，先关闭 DSH。 |
+| `tools/perf/baseline.ts` | 性能基线：runner 启动计时、应用冷启动与 RSS 采样；写 `target/perf-baseline.json`。 |
+| `tools/e2e/ui.ts` | 无头 UI E2E：Vite dev server + 内存宿主 + Edge/Chromium；`E2E_EXE` 可覆盖浏览器。 |
 
 这些脚本的产物默认在 `target/spike-runs/<name>/`，可用 `DSH_RUNS_DIR` 覆盖。真实基准 runner 会复用 `launch.ts`、`stop.ts` 和 `session-reader.ts`。
 
@@ -110,7 +115,7 @@ npm run check             # 前端 typecheck + store typecheck + 两个 bench ty
 
 | 内容 | 位置 |
 |---|---|
-| 应用配置 | 用户主目录下的 `~/.dsh-benchmark/`（`settings.json`、`workspace-data.json`、`test-presets.json`、`bench-settings.json`、`bench-runs/`、`changes.jsonl`） |
+| 应用配置 | 用户主目录下的 `~/.tranquillitatis-lab/dsh-benchmark/`（`settings.json`、`test-presets.json`、`bench-settings.json`、`bench-runs/`、`changes.jsonl`；旧 `~/.dsh-benchmark/` 启动时迁移） |
 | 应用基准产物 | `<app_data_dir>/bench/runs/<run-id>/` |
 | CLI 基准产物 | `target/bench-desktop/<sweep>/`（`--root` 可改） |
 | Spike 产物 | `target/spike-runs/<name>/`（`DSH_RUNS_DIR` 可改） |
@@ -146,13 +151,13 @@ npm run check             # 前端 typecheck + store typecheck + 两个 bench ty
 | 要改什么 | 必须一起改的地方 |
 |---|---|
 | 新增 RPC 命令 | `crates/common/rpc-schema/src/lib.rs` → `crates/app-commands/src/lib.rs` → `apps/desktop/src-tauri/src/rpc.rs` 注册 → `npm run bindings` → UI |
-| 新增模型/迁移 | `crates/app-core/src/models.rs`、`crates/app-core/migrations/*.sql`、查询与 row mapper；已应用迁移不要改 |
+| 新增模型/字段 | `crates/app-core/src/models.rs`、`crates/app-core/src/db.rs` 读写；JSON 没有迁移文件，新字段用 `#[serde(default)]`，删字段在 bootstrap 清理遗留数据 |
 | 新增页面 | `apps/desktop/src/App.tsx` 菜单与页面；数据走 `platform.rpc`，不要直接 import `@tauri-apps/*` |
 | 让浏览器宿主不崩 | `packages/platform/src/memory.ts` 同步实现或明确报“仅桌面宿主可用” |
 | 新增基准任务 | `bench/tasks/<id>.task.json`；新生成器还要 `bench/src/fixtures/`、注册表和测试 |
 | 改 runner 协议 | `tools/bench/protocol.ts`、`tools/bench/test/protocol.test.ts`、`crates/bench-runner` 读取侧与集成文档 |
 
-新增命令的错误仍是字符串：Tauri 适配层 `map_err(|error| error.to_string())` 会丢掉 `code`。需要结构化错误时先改 `Platform.rpc` 契约，别只改单个命令。
+错误已结构化：`rpc` 返回 `Result<Value, RpcError>`（`{ code, message, details?, retryable }`），`app-commands` 用 `From<Error>` 映射，前端 `Platform.rpc` 归一化为 `RpcError`。新增错误类别时同步更新映射与 `docs/architecture.md` §6.5。
 
 ---
 

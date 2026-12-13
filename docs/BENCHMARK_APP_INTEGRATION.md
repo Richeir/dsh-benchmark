@@ -1,8 +1,8 @@
 # 基准运行集成方案：Tauri 项目 ↔ DeepSeek Harness 桌面端
 
-> 状态：方案稿 + 实施记录（2026-11-22）  
+> 状态：方案稿 + 实施记录（2026-12-13）  
 > 范围：如何从当前 dsh-benchmark 桌面应用发起、取消、保存、查看针对已安装 DeepSeek Harness 桌面端的基准运行  
-> 现状：P0/P1/P2 已实现；P3/P4、事件归档和导出 Session 未完成。任务格式与 runner 参数/事件/产物见 [`BENCHMARK_TASKS.md`](./BENCHMARK_TASKS.md)。  
+> 现状：P0/P1/P2 已实现；Session 导出、事件分页、pass@N 聚合已落地（2026-12-13）；P3 runner 发布形态与 P4 A/B 对比未完成。任务格式与 runner 参数/事件/产物见 [`BENCHMARK_TASKS.md`](./BENCHMARK_TASKS.md)。  
 > 前置阅读：[架构](architecture.md) · [桌面端可行性](BENCHMARK_FEASIBILITY.md) · [开发与排障](DEVELOPMENT.md)
 
 ---
@@ -71,7 +71,7 @@
 
 - events 用整行 `appendFileSync` 追加（单次 write 写完整行，读侧对半行容错）；没有采用方案稿最初建议的逐事件“临时文件 + rename”，原因见 §5.1。
 - UI 已订阅 `bench://event`（推送为主），轮询间隔降为 5 s 兜底；事件推送与取消的端到端行为只有单元测试断言，UI 端到端待 `tauri:dev` + 真实 DSH 复测。
-- 仍未实现：DSH Session 导出 RPC（CLI `tools/bench/mirror.ts` 可用）、`bench_run_events` 归档表（可选，历史事件仍以 `events.ndjson` 为准）、P3 Node 发布形态与 profile/plugin 变体、P4 A/B 对比。
+- 已落地（2026-12-13）：DSH Session 导出 RPC（`benchmark_export_session`，复用 `tools/bench/mirror.ts`）、事件分页读取（`benchmark_run_events`；`events.ndjson` 仍是事实源）、`repeat` 执行语义（runner attempts + 聚合 + UI pass@N）。仍未做：P3 Node 发布形态与 profile/plugin 变体、P4 A/B 对比。
 
 本轮补齐（2026-11-21 第三轮）：
 
@@ -237,7 +237,9 @@ flowchart LR
 | `benchmark_task_catalog` | — | 任务 id/title/prompt/check 概要/repeat/timeoutMs |
 | `benchmark_settings_get` / `benchmark_settings_set` | — | 设置 |
 | `benchmark_profile_inspect` | sourceHome? | model/provider/profile 摘要 |
-| `benchmark_export_session` | runId、taskId（P3，**未实现**） | 镜像结果 |
+| `benchmark_export_session` | runId、targetHome? | `BenchmarkExportSessionRes`（镜像结果） |
+| `benchmark_run_events` | runId、offset?、limit? | `BenchmarkRunEventsRes`（total + 分页事件行） |
+| `benchmark_performance` | — | 任务级通过率 / 平均耗时 / token 聚合 |
 
 所有命令必须进入 `crates/common/rpc-schema`，类型由 `ts-rs` 生成；不允许 UI 直接访问配置文件或文件系统。
 
@@ -299,7 +301,7 @@ flowchart LR
    - 每任务：PASS/FAIL、checks 明细、tokens（input/output/cache）、turns/steps/tool calls、model/preset、session cwd、workspace、fixture SHA。
    - answer 与 transcript 按需预览（`benchmark_artifact_read`，可截断）。
    - 失败时显示具体 check detail，不只显示 FAIL；“打开产物目录”。
-   - P3 仍未实现：“导出到 DSH Session 列表”。
+   - “导出到 DSH Session 列表”已落地：`benchmark_export_session`（2026-12-13）；需先关闭桌面端。
 
 `packages/platform`：
 
@@ -328,10 +330,10 @@ flowchart LR
 | P0 | runner：`--root`/`--run-id`/`--events`/`--transcript`、信号、`control.json` | `csv-sum --events` 跑通；取消后无凭证/进程残留 | **已完成**（2026-11-21） |
 | P1 | `bench-runner` + `app-core` 迁移 + schema/RPC + `BenchmarkService` | RPC 启动/查询/取消；重启后历史可查；无 Tauri 依赖越界 | **已完成** |
 | P2 | React 运行历史/发起/实时/详情/设置 | UI 发起 `csv-sum`，看到 PASS/token/checks；刷新/重启仍在 | **已完成**；推送订阅仍缺真实 UI 回归 |
-| P3 | Node 发布形态、DSH Session 导出、profile/plugin 变体 | 非开发机可运行；导出可选；插件开关由 profile 变体控制 | **未完成**；`retain_runs` 已提前落地 |
+| P3 | Node 发布形态、DSH Session 导出、profile/plugin 变体 | 非开发机可运行；导出可选；插件开关由 profile 变体控制 | **部分完成**：Session 导出已落地（2026-12-13）；发布形态与 profile/plugin 变体未做 |
 | P4 | A/B 对比、批处理、导出 CSV | 两次 run 的通过率/耗时/token 对比 | **未开始** |
 
-P0–P2 的垂直切片已经跑通；P3/P4 仍是后续工作。PR 切分是当时的实施顺序，不代表当前状态。
+P0–P2 的垂直切片已经跑通；P3 部分落地（Session 导出），P4 仍是后续工作。PR 切分是当时的实施顺序，不代表当前状态。
 
 ### PR 切分
 

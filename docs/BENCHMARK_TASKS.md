@@ -39,7 +39,7 @@
 | `fixture.generator` | 是 | 必须是 `bench/src/fixtures/index.ts` 注册的生成器。 |
 | `fixture.params` | 否 | 对象；未知参数由生成器各自拒绝。 |
 | `verify` | 是 | 非空数组；每个 check 至少一个断言。 |
-| `repeat` | 否 | 整数 1–100，默认 1。**当前 runner 只执行一次；见第 10 节。** |
+| `repeat` | 否 | 整数 1–100，默认 1。**runner 执行 `repeat` 次独立 attempt；任务判级严格（全部通过才 PASS）；见第 10 节。** |
 | `timeoutMs` | 否 | 整数 1000–86400000，默认 900000（15 分钟）。 |
 
 任务文件不允许未知字段，加载时会直接报错并指名文件/字段，避免拼写错误让任务悄悄失效。
@@ -172,18 +172,20 @@ App 传的参数是：`--root`、`--run-id`、`--tasks`、可选 `--preset`/`--s
 | kind | 关键字段 | 时点 |
 |---|---|---|
 | `run_start` | `taskIds` | 启动桌面端前。 |
-| `task_start` | `taskId`、`workspace` | 每个任务开始。 |
-| `session_created` | `taskId`、`sessionId`、`cwd` | 找到新 session 文件后。 |
-| `prompt_sent` | `taskId` | 任务 prompt 已写入 composer 并发送。 |
-| `turn_end` | `taskId`、`completed`、`timedOut`、`aborted`、`reason` | session 出现 `turn/end`，或超时/取消。 |
-| `verify` | `taskId`、`passed` | 判卷完成。 |
-| `task_end` | `taskId`、`ok`、`cancelled`、`tokens` | 每个任务结束。 |
-| `task_error` | `taskId`、`error` | 任务抛出异常。 |
+| `task_start` | `taskId`、`workspace`、`repeat` | 每个任务开始。 |
+| `attempt_start` | `taskId`、`attempt` | 每次 attempt 开始；attempt > 1 会先重建夹具。 |
+| `session_created` | `taskId`、`attempt`、`sessionId`、`cwd` | 找到新 session 文件后。 |
+| `prompt_sent` | `taskId`、`attempt` | 任务 prompt 已写入 composer 并发送。 |
+| `turn_end` | `taskId`、`attempt`、`completed`、`timedOut`、`aborted`、`reason` | session 出现 `turn/end`，或超时/取消。 |
+| `verify` | `taskId`、`attempt`、`passed` | 判卷完成。 |
+| `attempt_end` | `taskId`、`attempt`、`ok`、`cancelled`、`tokens` | 每次 attempt 结束。 |
+| `attempt_error` | `taskId`、`attempt`、`error` | attempt 抛出异常。 |
+| `task_end` | `taskId`、`ok`、`cancelled`、`passed`、`attempts`、`tokens` | 每个任务结束（聚合判级）。 |
 | `cancel_requested` | `signal` | 收到 SIGINT/SIGTERM。 |
 | `error` | `message` | sweep 级异常。 |
 | `run_end` | `ok`、`passed`、`failed`、`cancelled`、`error` | 收尾。 |
 
-App 通过 `bench://event` 把同一 payload 推给 UI；`benchmark_run_get` 只回读 `events.ndjson` 的最后 200 行作为兜底。
+App 通过 `bench://event` 把同一 payload 推给 UI；`benchmark_run_events` 可分页读取 `events.ndjson` 全量（默认 200、上限 5000），`benchmark_run_get` 只回读最后 200 行作为兜底。
 
 ### 8.2 产物目录
 
@@ -193,8 +195,9 @@ App 通过 `bench://event` 把同一 payload 推给 UI；`benchmark_run_get` 只
   events.ndjson
   control.json              # runId/runHome/userData/cdpPort/spikeMeta/dshPid
   cdp.ndjson                # CDP 事件
-  tasks/<task-id>/result.json
-  tasks/<task-id>/transcript.json
+  tasks/<task-id>/result.json        # 任务级聚合：repeat/attempts/passedCount/passRate + 末次 attempt 指标
+  tasks/<task-id>/transcript.json    # 各 attempt transcript 的合并
+  tasks/<task-id>/attempts/<n>/      # 每次 attempt 的 result.json + transcript.json
   workspaces/<task-id>/     # 夹具 + 被测工作区
   home/                     # 隔离 DSH_HOME：sessions/storages/profiles
   userdata/                 # 隔离 Electron userData
@@ -205,14 +208,14 @@ App 通过 `bench://event` 把同一 payload 推给 UI；`benchmark_run_get` 只
 - `summary.json` 的 `app` 记录桌面版版本、DSH build commit、update channel、Electron/Chromium、profile patch/cordis 的 SHA-256 前 16 位。
 - `result.json` 记录任务耗时、tokens、turns/steps/tool calls、session 路径/cwd、夹具 SHA、UI 证据和判卷 checks。
 - App 的 `benchmark_artifact_read` 只允许 `transcript`、`result`、`answer` 三类，最多 256 KB，并拒绝越界路径。
-- 手动 `benchmark_run_delete` 先删 DB 行，再删产物目录；如果文件删除失败会留下孤儿目录。按 `retain_runs` 自动清理则相反：先删产物，成功后再删行，失败可在下一次重试。
+- 手动 `benchmark_run_delete` 与 `retain_runs` 自动清理都先删产物目录再删行；文件删除失败时行保留、可重试，不产生孤儿目录。
 
 ### 8.3 隔离与清理
 
 - `createIsolatedHome` 复制 `.credentials.yaml`、`.anonymous-user-id`、`profiles/desktop` 的配置文件和 `node_modules` 链接；workspace store 只包含本次任务的 workspace。
 - 默认结束后跑 `stop.ts`：优先 CDP `Browser.close`，失败再 `taskkill /T /F`，并检查本实例的进程/端口/userData 锁残留。
 - 凭据文件在正常结束和取消后都会删除；`--keep-credentials` 是唯一例外。
-- App supervisor 在 Windows 用 Job Object 取消整棵进程树；runner 自己的 SIGINT/SIGTERM 清理仍覆盖 CLI 直接运行。
+- App supervisor 在 Windows 用 Job Object、在 macOS/Linux 用独立进程组（SIGTERM，宽限期后升级 SIGKILL）取消整棵进程树；runner 自己的 SIGINT/SIGTERM 清理仍覆盖 CLI 直接运行。
 
 ### 8.4 手动镜像到 DSH Session 列表
 
@@ -247,10 +250,10 @@ node tools/bench/mirror.ts --sweep target/bench-desktop/<sweep>
 
 ## 10. 已知限制
 
-1. **`repeat` 还没有执行语义**：schema 校验并保留 1–100，但 `tools/bench/run.ts` 目前每个任务只跑一次；要统计 pass@N 需要先补 runner 循环和结果聚合。
+1. **`repeat` 执行语义**：✅ 已落地（2026-12-13）。runner 执行 `repeat` 次独立 attempt（每次重建夹具），聚合 `attempts`/`passedCount`/`passRate` 入 `summary.json`/`result.json`；任务判级严格（全部通过才 PASS），UI 显示 pass@N。
 2. **App 只允许一个 running run**：`benchmark_run_start` 遇到已有 running 行会拒绝；CLI 并行需要独立 `DSH_HOME`、userData 和 CDP 端口。
-3. **Windows-only supervisor**：Job Object 实现和非 Windows stub 是有意设计；其他平台启动会在 preflight/start 时报不可用。
-4. **事件不进配置文件**：事件归档尚未实现；历史事件以 `events.ndjson` 为准，详情回读只取最后 200 行。
-5. **没有 DSH Session 导出 RPC**：`tools/bench/mirror.ts` 仍可手动镜像；App 页面不自动写用户 `~/.dsh`。
+3. **supervisor 跨平台**：Windows（Job Object）与 macOS/Linux（进程组）都已实现；CI 覆盖三平台。实机基准验证仍只有 Windows 记录（DSH 桌面端只有 Windows 安装版；其他平台需 `dshExe`）。
+4. **事件不进配置文件**：`events.ndjson` 仍是事件事实源；`benchmark_run_events` 提供分页读取（默认 200、上限 5000）。
+5. **DSH Session 导出 RPC**：✅ 已落地（2026-12-13）。`benchmark_export_session` 经 `tools/bench/mirror.ts` 镜像 run 的 session 到 DSH home；需先关闭桌面端。
 6. **transcript/answer 预览是文本读取**：不做二进制/大文件分块；超大文件会被截断。
 7. **真实运行有成本**：全量六任务会真实调用模型；UI 强制勾选费用确认。
