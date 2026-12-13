@@ -1,10 +1,11 @@
-import { useEffect, useRef, useSyncExternalStore, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useSyncExternalStore, useState } from "react";
 import type { ModelStore } from "@app/model-store";
-import type { Platform } from "@app/platform";
-import type { Settings, SystemStatus } from "@app/shared";
-import { SettingsPage } from "./SettingsPage";
-import { TestPresets } from "./TestPresets";
-import { BenchmarksPage } from "./BenchmarksPage";
+import { RpcError, type Platform } from "@app/platform";
+import type { BenchmarkRun, Settings, SystemStatus } from "@app/shared";
+
+const SettingsPage = lazy(() => import("./SettingsPage").then((m) => ({ default: m.SettingsPage })));
+const TestPresets = lazy(() => import("./TestPresets").then((m) => ({ default: m.TestPresets })));
+const BenchmarksPage = lazy(() => import("./BenchmarksPage").then((m) => ({ default: m.BenchmarksPage })));
 
 interface AppProps {
   store: ModelStore;
@@ -158,6 +159,28 @@ const ARCH_LABELS: Record<string, string> = {
   webview: "WebView",
 };
 
+const RUN_STATUS_LABELS: Record<string, string> = {
+  running: "运行中",
+  completed: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+};
+
+function formatElapsed(ms: number | null): string {
+  if (ms == null) return "—";
+  if (ms < 1000) return `${ms}ms`;
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
+}
+
+function overallPassRate(runs: BenchmarkRun[]): string {
+  const total = runs.reduce((sum, run) => sum + run.totalTasks, 0);
+  if (total === 0) return "—";
+  const passed = runs.reduce((sum, run) => sum + run.passed, 0);
+  return `${Math.round((passed / total) * 100)}%`;
+}
+
 function Chevron({ direction }: { direction: "left" | "right" }) {
   return (
     <svg
@@ -222,9 +245,21 @@ export function App({ store, platform }: AppProps) {
   const [statusError, setStatusError] = useState<string | null>(null);
   const [checking, setChecking] = useState(true);
   const initialCheckStarted = useRef(false);
+  const [runs, setRuns] = useState<BenchmarkRun[] | null>(null);
+  const [runsError, setRunsError] = useState<string | null>(null);
+  const [runsUnsupported, setRunsUnsupported] = useState(false);
+  const [runsChecking, setRunsChecking] = useState(true);
+  const initialRunsStarted = useRef(false);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const apply = () => {
+      document.documentElement.dataset.theme =
+        theme === "system" ? (media.matches ? "light" : "dark") : theme;
+    };
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
   }, [theme]);
 
   async function checkSystem() {
@@ -245,6 +280,28 @@ export function App({ store, platform }: AppProps) {
     void checkSystem();
   }, []);
 
+  async function loadRuns() {
+    setRunsChecking(true);
+    setRunsError(null);
+    setRunsUnsupported(false);
+    try {
+      setRuns(await platform.rpc<BenchmarkRun[]>("benchmark_run_list"));
+    } catch (cause) {
+      if (cause instanceof RpcError && cause.code === "unsupported") {
+        setRunsUnsupported(true);
+      } else {
+        setRunsError(String(cause));
+      }
+    }
+    setRunsChecking(false);
+  }
+
+  useEffect(() => {
+    if (initialRunsStarted.current) return;
+    initialRunsStarted.current = true;
+    void loadRuns();
+  }, []);
+
   async function toggleTheme() {
     const settings: Settings = {
       ...(state.settings ?? {
@@ -253,7 +310,7 @@ export function App({ store, platform }: AppProps) {
         dshOpsSourceDir: null,
         dshLiveCompactSourceDir: null,
       }),
-      theme: theme === "dark" ? "light" : "dark",
+      theme: theme === "system" ? "dark" : theme === "dark" ? "light" : "system",
     };
 
     try {
@@ -394,19 +451,74 @@ export function App({ store, platform }: AppProps) {
                 <p className="check-meta">正在检测…</p>
               ) : null}
             </section>
+
+            <section className="check-card" aria-label="最近运行">
+              <header className="check-card-header">
+                <div>
+                  <h2>最近运行</h2>
+                  <p className="check-card-subtitle">基准运行历史与总体通过率</p>
+                </div>
+                <button
+                  className="ghost-button"
+                  onClick={() => void loadRuns()}
+                  disabled={runsChecking}
+                >
+                  {runsChecking ? "刷新中…" : "刷新"}
+                </button>
+              </header>
+
+              {runsUnsupported ? (
+                <p className="check-meta">浏览器预览不读取运行历史；请使用 Tauri 桌面宿主。</p>
+              ) : runsError ? (
+                <p className="check-error">加载失败：{runsError}</p>
+              ) : null}
+
+              {runs && !runsUnsupported ? (
+                runs.length === 0 ? (
+                  <p className="check-meta">
+                    暂无运行记录。启动一次基准后，这里会显示历史与通过率。
+                  </p>
+                ) : (
+                  <>
+                    <p className="check-meta">
+                      共 {runs.length} 次运行 · 总通过率 {overallPassRate(runs)}
+                    </p>
+                    <ul className="check-list">
+                      {runs.slice(0, 5).map((run) => (
+                        <li key={run.id} className="check-row">
+                          <span className={`bench-status is-${run.status}`}>
+                            {RUN_STATUS_LABELS[run.status] ?? run.status}
+                          </span>
+                          <span className="check-name">{run.preset ?? run.id}</span>
+                          <span className="check-result">
+                            {run.passed}/{run.totalTasks} 通过 · {formatElapsed(run.elapsedMs)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )
+              ) : null}
+            </section>
           </div>
         </div>
 
         <div className="page" hidden={activeMenuId !== "projects"}>
-          <TestPresets platform={platform} />
+          <Suspense fallback={<p className="page-placeholder">加载中…</p>}>
+            <TestPresets platform={platform} />
+          </Suspense>
         </div>
 
         <div className="page" hidden={activeMenuId !== "benchmarks"}>
-          <BenchmarksPage platform={platform} />
+          <Suspense fallback={<p className="page-placeholder">加载中…</p>}>
+            <BenchmarksPage platform={platform} />
+          </Suspense>
         </div>
 
         <div className="page" hidden={activeMenuId !== "settings"}>
-          <SettingsPage platform={platform} />
+          <Suspense fallback={<p className="page-placeholder">加载中…</p>}>
+            <SettingsPage platform={platform} />
+          </Suspense>
         </div>
       </section>
     </main>

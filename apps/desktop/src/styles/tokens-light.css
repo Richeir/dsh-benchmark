@@ -1,0 +1,41 @@
+/* Light tokens — mirrored from the omp GUI theme (theme-light.css). */
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --panel: #f7f7f7;
+  --panel-strong: #efefef;
+  --sidebar-bg: #f9f9f9;
+  --border: #e3e3e3;
+  --border-muted: #ececec;
+  --border-strong: #c9c9c9;
+  --text: #0d0d0d;
+  --text-secondary: #404040;
+  --muted: #5c5c5c;
+  --dim: #6b6b6b;
+  --accent: #0b62c4;
+  --accent-bright: #0a539f;
+  --accent-dim: rgba(11, 98, 196, 0.08);
+  --success: #1a7f45;
+  --success-dim: rgba(26, 127, 69, 0.08);
+  --danger: #c0392b;
+  --danger-dim: rgba(192, 57, 43, 0.07);
+  --warning: #8a5a00;
+  --code-bg: #f7f7f7;
+  --hover-bg: rgba(0, 0, 0, 0.04);
+  --selected-bg: rgba(0, 0, 0, 0.065);
+  --input-bg: #ffffff;
+  --input-border: #dedede;
+  --input-focus-border: #c2c2c2;
+  --btn-primary-bg: #0d0d0d;
+  --btn-primary-text: #ffffff;
+  --btn-danger-text: #ffffff;
+  --modal-bg: #ffffff;
+  --modal-border: #e3e3e3;
+  --overlay-bg: rgba(0, 0, 0, 0.22);
+  --selection-bg: rgba(11, 98, 196, 0.18);
+  --scrollbar-thumb: #cfcfcf;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 18px 50px rgba(0, 0, 0, 0.14);
+}

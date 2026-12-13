@@ -1,0 +1,41 @@
+/* Graphite dark tokens — mirrored from the omp GUI theme (theme-dark.css). */
+
+:root {
+  color-scheme: dark;
+  --bg: #1f1f1f;
+  --panel: #262626;
+  --panel-strong: #2c2c2c;
+  --sidebar-bg: #181818;
+  --border: #333333;
+  --border-muted: #2a2a2a;
+  --border-strong: #4a4a4a;
+  --text: #ececec;
+  --text-secondary: #c5c5c5;
+  --muted: #a8a8a8;
+  --dim: #9b9b9b;
+  --accent: #5aa9ff;
+  --accent-bright: #8cc4ff;
+  --accent-dim: rgba(90, 169, 255, 0.14);
+  --success: #6fcf97;
+  --success-dim: rgba(111, 207, 151, 0.1);
+  --danger: #f38b82;
+  --danger-dim: rgba(243, 139, 130, 0.1);
+  --warning: #e8b75f;
+  --code-bg: #181818;
+  --hover-bg: rgba(255, 255, 255, 0.05);
+  --selected-bg: rgba(255, 255, 255, 0.08);
+  --input-bg: #262626;
+  --input-border: #363636;
+  --input-focus-border: #4d4d4d;
+  --btn-primary-bg: #ececec;
+  --btn-primary-text: #171717;
+  --btn-danger-text: #171717;
+  --modal-bg: #252525;
+  --modal-border: #363636;
+  --overlay-bg: rgba(0, 0, 0, 0.5);
+  --selection-bg: rgba(90, 169, 255, 0.28);
+  --scrollbar-thumb: #454545;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.32);
+  --shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.48);
+}

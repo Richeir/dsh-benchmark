@@ -1,92 +1,25 @@
-/* dsh-benchmark — UI styled after the omp GUI "Graphite" design language:
-   neutral graphite surfaces, one soft blue accent, thin 1px borders,
-   soft radii, inverse primary buttons, muted status pills. */
+/* dsh-benchmark — UI styled after the omp GUI "Graphite" design language.
+   Theme tokens live in ./styles/tokens-*.css; this file holds the type
+   scale, base rules and component styling. */
+
+@import "./styles/tokens-dark.css";
+@import "./styles/tokens-light.css";
 
 :root {
-  color-scheme: dark;
-  --bg: #1f1f1f;
-  --panel: #262626;
-  --panel-strong: #2c2c2c;
-  --sidebar-bg: #181818;
-  --border: #333333;
-  --border-muted: #2a2a2a;
-  --border-strong: #4a4a4a;
-  --text: #ececec;
-  --text-secondary: #c5c5c5;
-  --muted: #a8a8a8;
-  --dim: #9b9b9b;
-  --accent: #5aa9ff;
-  --accent-bright: #8cc4ff;
-  --accent-dim: rgba(90, 169, 255, 0.14);
-  --success: #6fcf97;
-  --success-dim: rgba(111, 207, 151, 0.1);
-  --danger: #f38b82;
-  --danger-dim: rgba(243, 139, 130, 0.1);
-  --warning: #e8b75f;
-  --code-bg: #181818;
-  --hover-bg: rgba(255, 255, 255, 0.05);
-  --selected-bg: rgba(255, 255, 255, 0.08);
-  --input-bg: #262626;
-  --input-border: #363636;
-  --input-focus-border: #4d4d4d;
-  --btn-primary-bg: #ececec;
-  --btn-primary-text: #171717;
-  --btn-danger-text: #171717;
-  --modal-bg: #252525;
-  --modal-border: #363636;
-  --overlay-bg: rgba(0, 0, 0, 0.5);
-  --selection-bg: rgba(90, 169, 255, 0.28);
-  --scrollbar-thumb: #454545;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
-  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.32);
-  --shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.48);
   --font-sans:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable",
     "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
   --font-mono:
     ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono",
     "Cascadia Code", Menlo, monospace;
+  /* Unified type scale — 11px is the floor; labels 12, rows 13, titles 15/20. */
+  --fs-xxs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 15px;
+  --fs-xl: 20px;
   font-family: var(--font-sans);
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-  --bg: #ffffff;
-  --panel: #f7f7f7;
-  --panel-strong: #efefef;
-  --sidebar-bg: #f9f9f9;
-  --border: #e3e3e3;
-  --border-muted: #ececec;
-  --border-strong: #c9c9c9;
-  --text: #0d0d0d;
-  --text-secondary: #404040;
-  --muted: #5c5c5c;
-  --dim: #6b6b6b;
-  --accent: #0b62c4;
-  --accent-bright: #0a539f;
-  --accent-dim: rgba(11, 98, 196, 0.08);
-  --success: #1a7f45;
-  --success-dim: rgba(26, 127, 69, 0.08);
-  --danger: #c0392b;
-  --danger-dim: rgba(192, 57, 43, 0.07);
-  --warning: #8a5a00;
-  --code-bg: #f7f7f7;
-  --hover-bg: rgba(0, 0, 0, 0.04);
-  --selected-bg: rgba(0, 0, 0, 0.065);
-  --input-bg: #ffffff;
-  --input-border: #dedede;
-  --input-focus-border: #c2c2c2;
-  --btn-primary-bg: #0d0d0d;
-  --btn-primary-text: #ffffff;
-  --btn-danger-text: #ffffff;
-  --modal-bg: #ffffff;
-  --modal-border: #e3e3e3;
-  --overlay-bg: rgba(0, 0, 0, 0.22);
-  --selection-bg: rgba(11, 98, 196, 0.18);
-  --scrollbar-thumb: #cfcfcf;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.08);
-  --shadow-lg: 0 18px 50px rgba(0, 0, 0, 0.14);
 }
 
 * {
@@ -135,6 +68,32 @@ button {
   cursor: pointer;
 }
 
+.menu-button,
+.footer-button,
+.theme-button,
+.preset-button,
+.option-card,
+.ghost-button,
+.primary-button,
+.danger-button,
+.icon-button,
+.bench-run-item {
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
 .app {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
@@ -173,7 +132,7 @@ button {
 }
 
 .topbar-title {
-  font-size: 14px;
+  font-size: var(--fs-md);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -181,7 +140,7 @@ button {
 .topbar-description {
   overflow: hidden;
   color: var(--dim);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -203,7 +162,7 @@ button {
   align-items: center;
   gap: 8px;
   color: var(--dim);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .breadcrumb-separator {
@@ -236,7 +195,7 @@ button {
   border-radius: 999px;
   background: var(--panel);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xxs);
   white-space: nowrap;
 }
 
@@ -267,7 +226,7 @@ button {
   border-radius: 8px;
   background: var(--accent-dim);
   color: var(--accent-bright);
-  font-size: 14px;
+  font-size: var(--fs-md);
   font-weight: 600;
 }
 
@@ -281,7 +240,7 @@ button {
 .section-label {
   padding: 0 10px;
   color: var(--dim);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -342,7 +301,7 @@ button {
 .menu-label,
 .theme-label {
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   text-overflow: ellipsis;
 }
 
@@ -374,6 +333,10 @@ button {
 }
 
 .overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px;
   padding: 24px 28px;
 }
 
@@ -395,7 +358,7 @@ button {
 
 .check-card-header h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--fs-lg);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -403,7 +366,7 @@ button {
 .check-card-subtitle {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .ghost-button {
@@ -413,7 +376,7 @@ button {
   border-radius: 8px;
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   white-space: nowrap;
 }
 
@@ -431,13 +394,13 @@ button {
 .check-meta {
   margin: 14px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .check-error {
   margin: 14px 0 0;
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .check-list {
@@ -454,7 +417,7 @@ button {
   gap: 10px;
   padding: 8px 2px;
   border-top: 1px solid var(--border-muted);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .check-row:first-child {
@@ -491,7 +454,7 @@ button {
 
 .check-result {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   white-space: nowrap;
 }
 
@@ -501,6 +464,13 @@ button {
 
 .page {
   height: 100%;
+}
+
+.page-placeholder {
+  margin: 0;
+  padding: 24px 28px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
 }
 
 .presets-page {
@@ -531,7 +501,7 @@ button {
 
 .preset-list-header h2 {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -542,7 +512,7 @@ button {
   border-radius: 8px;
   background: var(--btn-primary-bg);
   color: var(--btn-primary-text);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -562,7 +532,7 @@ button {
   border-radius: 8px;
   background: var(--danger);
   color: var(--btn-danger-text);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -597,7 +567,7 @@ button {
 
 .confirm-dialog h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--fs-lg);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -605,7 +575,7 @@ button {
 .confirm-dialog p {
   margin: 8px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -652,13 +622,13 @@ button {
 }
 
 .preset-name {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 500;
 }
 
 .preset-summary {
   color: var(--dim);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.5;
 }
 
@@ -685,7 +655,7 @@ button {
 
 .save-status {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   white-space: nowrap;
 }
 
@@ -695,12 +665,12 @@ button {
 
 .preset-placeholder {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .preset-editor-header h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: var(--fs-xl);
   font-weight: 600;
   letter-spacing: -0.02em;
 }
@@ -740,7 +710,7 @@ button {
   background: var(--input-bg);
   color: var(--text);
   font: inherit;
-  font-size: 20px;
+  font-size: var(--fs-xl);
   font-weight: 600;
   letter-spacing: -0.02em;
 }
@@ -753,7 +723,7 @@ button {
 .preset-editor-header p {
   margin: 6px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .preset-section {
@@ -763,7 +733,7 @@ button {
 .preset-section h3 {
   margin: 0 0 10px;
   color: var(--dim);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
 }
 
@@ -817,13 +787,13 @@ button {
 }
 
 .option-title {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
 }
 
 .option-description {
   color: var(--dim);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.45;
 }
 
@@ -840,7 +810,7 @@ button {
 
 .settings-header h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: var(--fs-xl);
   font-weight: 600;
   letter-spacing: -0.02em;
 }
@@ -848,7 +818,7 @@ button {
 .settings-header p {
   margin: 6px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .settings-card {
@@ -862,7 +832,7 @@ button {
 
 .settings-card-header h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--fs-lg);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -870,7 +840,7 @@ button {
 .settings-card-header p {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .settings-row {
@@ -895,14 +865,14 @@ button {
 }
 
 .settings-label {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
 }
 
 .settings-path {
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xxs);
   line-height: 1.6;
   overflow-wrap: anywhere;
   user-select: text;
@@ -910,7 +880,7 @@ button {
 
 .settings-muted {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .benchmarks-page {
@@ -947,7 +917,7 @@ button {
   gap: 6px;
   min-width: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .bench-field input[type="text"],
@@ -983,7 +953,7 @@ button {
   gap: 6px;
   min-width: 0;
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .bench-task-option input {
@@ -992,13 +962,13 @@ button {
 
 .bench-task-option span:first-of-type {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xxs);
 }
 
 .bench-task-title {
   overflow: hidden;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xxs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1008,7 +978,7 @@ button {
   align-items: center;
   gap: 8px;
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .bench-checkbox input {
@@ -1028,21 +998,21 @@ button {
   border: 1px dashed var(--border-muted);
   border-radius: 8px;
   color: var(--dim);
-  font-size: 11px;
+  font-size: var(--fs-xxs);
   line-height: 1.5;
 }
 
 .bench-error {
   margin: 6px 0 0;
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.5;
 }
 
 .bench-empty {
   margin: 10px 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.6;
 }
 
@@ -1085,7 +1055,7 @@ button {
   border-radius: 999px;
   background: var(--panel-strong);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-xxs);
   white-space: nowrap;
 }
 
@@ -1125,13 +1095,13 @@ button {
 }
 
 .bench-run-tasks {
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .bench-run-meta,
 .bench-run-time {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xxs);
 }
 
 .bench-summary {
@@ -1150,12 +1120,12 @@ button {
 
 .bench-summary span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xxs);
 }
 
 .bench-summary strong {
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1167,14 +1137,14 @@ button {
   gap: 8px;
   margin: 12px 0 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xxs);
 }
 
 .bench-path code {
   overflow: hidden;
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xxs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1215,20 +1185,20 @@ button {
 
 .bench-result-header h3 {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 500;
 }
 
 .bench-result-meta {
   margin: 3px 0 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xxs);
   line-height: 1.5;
 }
 
 .bench-verdict {
   flex: none;
-  font-size: 11px;
+  font-size: var(--fs-xxs);
   font-weight: 600;
   letter-spacing: 0.04em;
 }
@@ -1262,7 +1232,7 @@ button {
   padding: 4px 7px;
   border-radius: 7px;
   background: var(--code-bg);
-  font-size: 11px;
+  font-size: var(--fs-xxs);
 }
 
 .bench-check.is-pass .bench-check-mark {
@@ -1287,7 +1257,7 @@ button {
 .bench-events {
   margin-top: 10px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xxs);
 }
 
 .bench-prompt pre,
@@ -1301,7 +1271,7 @@ button {
   background: var(--code-bg);
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xxs);
   white-space: pre-wrap;
 }
 
