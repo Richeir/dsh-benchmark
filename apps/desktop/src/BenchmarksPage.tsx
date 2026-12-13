@@ -3,9 +3,11 @@ import type { Platform } from "@app/platform";
 import type {
   BenchEvent,
   BenchmarkArtifactReadRes,
+  BenchmarkExportSessionRes,
   BenchmarkProfileInspect,
   BenchmarkRun,
   BenchmarkRunDetail,
+  BenchmarkRunEventsRes,
   BenchmarkRunStartRes,
   BenchmarkSettings,
   BenchmarkTask,
@@ -178,6 +180,12 @@ export function BenchmarksPage({ platform }: BenchmarksPageProps) {
   const [inspect, setInspect] = useState<BenchmarkProfileInspect | null>(null);
   const [inspecting, setInspecting] = useState(false);
   const [inspectError, setInspectError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [allEvents, setAllEvents] = useState<string[] | null>(null);
+  const [allEventsRunId, setAllEventsRunId] = useState<string | null>(null);
+  const [loadingEvents, setLoadingEvents] = useState(false);
 
   const refresh = useCallback(async (): Promise<void> => {
     if (!enabled || busy.current) return;
@@ -249,7 +257,47 @@ export function BenchmarksPage({ platform }: BenchmarksPageProps) {
   function selectRun(id: string) {
     selectedRef.current = id;
     setSelectedId(id);
+    setAllEvents(null);
+    setAllEventsRunId(null);
     void refresh();
+  }
+
+  async function exportSessions() {
+    if (selectedId === null || exporting) return;
+    setExporting(true);
+    setExportMessage(null);
+    setExportError(null);
+    try {
+      const result = await platform.rpc<BenchmarkExportSessionRes>("benchmark_export_session", {
+        runId: selectedId,
+        targetHome: null,
+      });
+      setExportMessage(
+        `已镜像 ${result.mirrored.length} 个 session 到 ${result.targetHome}；重启 DeepSeek Harness 后可见`,
+      );
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function loadAllEvents() {
+    if (selectedId === null || loadingEvents) return;
+    setLoadingEvents(true);
+    try {
+      const result = await platform.rpc<BenchmarkRunEventsRes>("benchmark_run_events", {
+        runId: selectedId,
+        offset: 0,
+        limit: 5000,
+      });
+      setAllEvents(result.lines);
+      setAllEventsRunId(selectedId);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoadingEvents(false);
+    }
   }
 
   function toggleTask(id: string) {
@@ -397,7 +445,9 @@ export function BenchmarksPage({ platform }: BenchmarksPageProps) {
     );
   }
 
-  const events = detail === null ? [] : parseEvents(detail.events);
+  const allEventsActive = allEvents !== null && allEventsRunId === selectedId;
+  const eventLines = allEventsActive ? allEvents : detail?.events ?? [];
+  const parsedEvents = parseEvents(eventLines);
   const selected = runs.find((run) => run.id === selectedId) ?? null;
 
   return (
@@ -704,6 +754,17 @@ export function BenchmarksPage({ platform }: BenchmarksPageProps) {
                   打开目录
                 </button>
               ) : null}
+              {selected && selected.status !== "running" ? (
+                <button
+                  type="button"
+                  className="ghost-button"
+                  onClick={() => void exportSessions()}
+                  disabled={exporting}
+                  title="把该运行的 session 镜像进 DSH home；需先关闭 DeepSeek Harness 桌面端"
+                >
+                  {exporting ? "导出中…" : "导出 Session"}
+                </button>
+              ) : null}
             </div>
           </header>
 
@@ -717,6 +778,9 @@ export function BenchmarksPage({ platform }: BenchmarksPageProps) {
               <div><span>DSH</span><strong>{selected.appVersion ?? "—"}</strong></div>
             </div>
           ) : null}
+
+          {exportMessage ? <p className="save-status">{exportMessage}</p> : null}
+          {exportError ? <p className="bench-error">{exportError}</p> : null}
 
           {selected?.artifactDir ? (
             <p className="bench-path">
@@ -737,6 +801,9 @@ export function BenchmarksPage({ platform }: BenchmarksPageProps) {
                       <p className="bench-result-meta">
                         {task.taskId} · {formatDuration(task.elapsedMs)} · {formatTokens(task.totalTokens)} tok ·
                         {" "}{task.turns} 轮 / {task.steps} 步
+                        {task.attempts.length > 1
+                          ? ` · ${task.passedCount}/${task.attempts.length} 次通过`
+                          : ""}
                       </p>
                     </div>
                     <span className="bench-verdict">{taskVerdict(task)}</span>
@@ -799,11 +866,14 @@ export function BenchmarksPage({ platform }: BenchmarksPageProps) {
             </p>
           )}
 
-          {events.length > 0 ? (
+          {parsedEvents.length > 0 ? (
             <details className="bench-events" open={selected?.status === "running"}>
-              <summary>事件（{events.length}）</summary>
+              <summary>
+                事件（{parsedEvents.length}
+                {allEventsActive ? "，完整历史" : "，最近 200 条"}）
+              </summary>
               <ul>
-                {events.map((event, index) => (
+                {parsedEvents.map((event, index) => (
                   <li key={`${event.kind}-${index}`}>
                     <span className="bench-event-time">{formatTime(event.at ?? null)}</span>
                     <span className="bench-event-kind">{event.kind}</span>
@@ -812,6 +882,22 @@ export function BenchmarksPage({ platform }: BenchmarksPageProps) {
                   </li>
                 ))}
               </ul>
+              {selected ? (
+                <div className="bench-inline-actions">
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    onClick={() => void loadAllEvents()}
+                    disabled={loadingEvents || allEventsActive}
+                  >
+                    {loadingEvents
+                      ? "加载中…"
+                      : allEventsActive
+                        ? "已显示完整历史"
+                        : "加载全部事件（最多 5000 条）"}
+                  </button>
+                </div>
+              ) : null}
             </details>
           ) : null}
         </div>

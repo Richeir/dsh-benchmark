@@ -6,6 +6,8 @@ import type { BenchmarkRun, Settings, SystemStatus } from "@app/shared";
 const SettingsPage = lazy(() => import("./SettingsPage").then((m) => ({ default: m.SettingsPage })));
 const TestPresets = lazy(() => import("./TestPresets").then((m) => ({ default: m.TestPresets })));
 const BenchmarksPage = lazy(() => import("./BenchmarksPage").then((m) => ({ default: m.BenchmarksPage })));
+const PluginDiagnosticsPage = lazy(() => import("./PluginDiagnosticsPage").then((m) => ({ default: m.PluginDiagnosticsPage })));
+const PerformancePage = lazy(() => import("./PerformancePage").then((m) => ({ default: m.PerformancePage })));
 
 interface AppProps {
   store: ModelStore;
@@ -306,7 +308,6 @@ export function App({ store, platform }: AppProps) {
     const settings: Settings = {
       ...(state.settings ?? {
         theme: "system",
-        lastWorkspaceId: null,
         dshOpsSourceDir: null,
         dshLiveCompactSourceDir: null,
       }),
@@ -512,6 +513,18 @@ export function App({ store, platform }: AppProps) {
         <div className="page" hidden={activeMenuId !== "benchmarks"}>
           <Suspense fallback={<p className="page-placeholder">加载中…</p>}>
             <BenchmarksPage platform={platform} />
+          </Suspense>
+        </div>
+
+        <div className="page" hidden={activeMenuId !== "notes"}>
+          <Suspense fallback={<p className="page-placeholder">加载中…</p>}>
+            <PluginDiagnosticsPage platform={platform} />
+          </Suspense>
+        </div>
+
+        <div className="page" hidden={activeMenuId !== "perf"}>
+          <Suspense fallback={<p className="page-placeholder">加载中…</p>}>
+            <PerformancePage platform={platform} />
           </Suspense>
         </div>
 

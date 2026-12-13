@@ -1,12 +1,8 @@
 import type {
   AppMetadata,
   DatabaseInfo,
-  Entry,
-  EntryDeleteReq,
-  EntryGetReq,
-  EntryInput,
-  EntryListReq,
-  EntryUpsertReq,
+  PluginDiagnostics,
+  PluginStatus,
   BenchmarkSettings,
   ModelPayload,
   Settings,
@@ -15,7 +11,6 @@ import type {
   TestPreset,
   TestPresetDeleteReq,
   TestPresetUpsertReq,
-  Workspace,
 } from "@app/shared";
 import { RpcError } from "./error";
 import type { Platform, RpcPayload, Unsubscribe } from "./types";
@@ -24,18 +19,7 @@ type Listener = (payload: unknown) => void;
 
 export function createMemoryPlatform(): Platform {
   const listeners = new Map<string, Set<Listener>>();
-  const workspaceId = crypto.randomUUID();
-  const createdAt = new Date().toISOString();
 
-  const workspace: Workspace = {
-    id: workspaceId,
-    name: "My Workspace",
-    createdAt,
-    updatedAt: createdAt,
-  };
-
-  const workspaces = new Map<string, Workspace>([[workspace.id, workspace]]);
-  const entries = new Map<string, Entry>();
   const testPresets = new Map<string, TestPreset>();
   testPresets.set("default", {
     id: "default",
@@ -46,32 +30,12 @@ export function createMemoryPlatform(): Platform {
     isDefault: true,
     plugins: [],
     runMode: "desktop",
-    createdAt,
-    updatedAt: createdAt,
-  });
-
-  entries.set("welcome", {
-    id: "welcome",
-    workspaceId,
-    title: "Welcome",
-    body: "This is the in-browser memory host. Run `npm run tauri:dev` for file-based persistence.",
-    sortPriority: 0,
-    createdAt,
-    updatedAt: createdAt,
-  });
-  entries.set("second", {
-    id: "second",
-    workspaceId,
-    title: "Second entry",
-    body: "Edit, create, delete, and reload. The desktop host persists to config files.",
-    sortPriority: 1,
-    createdAt,
-    updatedAt: createdAt,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
   });
 
   let settings: Settings = {
     theme: "system",
-    lastWorkspaceId: workspace.id,
     dshOpsSourceDir: null,
     dshLiveCompactSourceDir: null,
   };
@@ -89,6 +53,17 @@ export function createMemoryPlatform(): Platform {
     return { model, change, updateSource: { type: "window", label: "memory" } };
   }
 
+  function pluginStatus(id: string, sourceDir: string | null): PluginStatus {
+    return {
+      id,
+      name: id,
+      sourceDir,
+      configured: sourceDir !== null,
+      directoryExists: false,
+      hasPackageJson: false,
+    };
+  }
+
   return {
     windowLabel: "memory",
     capabilities: { modelEvents: true, benchmark: false },
@@ -98,92 +73,12 @@ export function createMemoryPlatform(): Platform {
         case "app_metadata":
           return {
             appVersion: "0.1.0-memory",
-            schemaVersion: 2,
+            schemaVersion: 3,
             capabilities: ["memory"],
           } satisfies AppMetadata as T;
 
-        case "workspace_list":
-          return Array.from(workspaces.values()) as T;
-
-        case "entry_list": {
-          const request = payload as EntryListReq | undefined;
-          if (!request?.workspaceId) throw new RpcError("validation", "workspaceId is required");
-          return Array.from(entries.values())
-            .filter((candidate) => candidate.workspaceId === request.workspaceId)
-            .sort((left, right) => left.sortPriority - right.sortPriority) as T;
-        }
-
-        case "entry_get": {
-          const request = payload as EntryGetReq | undefined;
-          if (!request?.id) throw new RpcError("validation", "id is required");
-          const candidate = entries.get(request.id);
-          if (!candidate)
-            throw new RpcError("not_found", `entry not found: ${request.id}`);
-          return candidate as T;
-        }
-
-        case "entry_upsert": {
-          const request = payload as EntryUpsertReq | undefined;
-          if (!request?.entry) throw new RpcError("validation", "entry is required");
-          const input: EntryInput = request.entry;
-          const existing = input.id ? entries.get(input.id) : undefined;
-          const model: Entry = {
-            id: existing?.id ?? input.id ?? crypto.randomUUID(),
-            workspaceId: input.workspaceId,
-            title: input.title.trim(),
-            body: input.body,
-            sortPriority: input.sortPriority ?? existing?.sortPriority ?? 0,
-            createdAt: existing?.createdAt ?? new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          };
-          entries.set(model.id, model);
-          emit(
-            modelPayload(
-              { modelType: "entry", data: model },
-              { type: "upsert", created: existing == null },
-            ),
-          );
-          return model as T;
-        }
-
-        case "entry_delete": {
-          const request = payload as EntryDeleteReq | undefined;
-          if (!request?.id) throw new RpcError("validation", "id is required");
-          const existing = entries.get(request.id);
-          if (existing) {
-            entries.delete(request.id);
-            emit(modelPayload({ modelType: "entry", data: existing }, { type: "delete" }));
-          }
-          return undefined as T;
-        }
-
         case "settings_get":
           return settings as T;
-
-        case "benchmark_run_list":
-        case "benchmark_task_catalog":
-          return [] as T;
-
-        case "benchmark_settings_get":
-          return {
-            sourceHome: null,
-            dshExe: null,
-            runnerPath: null,
-            artifactRoot: null,
-            defaultPreset: null,
-            defaultTimeoutMs: null,
-            retainRuns: 10,
-          } satisfies BenchmarkSettings as T;
-
-        case "benchmark_run_get":
-        case "benchmark_run_start":
-        case "benchmark_run_cancel":
-        case "benchmark_run_delete":
-        case "benchmark_artifact_read":
-        case "benchmark_run_open_directory":
-        case "benchmark_settings_set":
-        case "benchmark_profile_inspect":
-          throw new RpcError("unsupported", "benchmark runs require the Tauri desktop host");
 
         case "settings_set": {
           const request = payload as SettingsSetReq | undefined;
@@ -271,6 +166,42 @@ export function createMemoryPlatform(): Platform {
               detail: "浏览器预览无法检测本机命令，请在桌面宿主中查看",
             })),
           } satisfies SystemStatus as T;
+
+        case "plugin_diagnostics":
+          return {
+            plugins: [
+              pluginStatus("dsh-ops", settings.dshOpsSourceDir),
+              pluginStatus("dsh-live-compact", settings.dshLiveCompactSourceDir),
+            ],
+          } satisfies PluginDiagnostics as T;
+
+        case "benchmark_run_list":
+        case "benchmark_task_catalog":
+          return [] as T;
+
+        case "benchmark_settings_get":
+          return {
+            sourceHome: null,
+            dshExe: null,
+            runnerPath: null,
+            artifactRoot: null,
+            defaultPreset: null,
+            defaultTimeoutMs: null,
+            retainRuns: 10,
+          } satisfies BenchmarkSettings as T;
+
+        case "benchmark_run_get":
+        case "benchmark_run_start":
+        case "benchmark_run_cancel":
+        case "benchmark_run_delete":
+        case "benchmark_artifact_read":
+        case "benchmark_run_open_directory":
+        case "benchmark_settings_set":
+        case "benchmark_profile_inspect":
+        case "benchmark_export_session":
+        case "benchmark_run_events":
+        case "benchmark_performance":
+          throw new RpcError("unsupported", "benchmark runs require the Tauri desktop host");
 
         default:
           throw new RpcError("unknown_command", `unknown command: ${cmd}`);

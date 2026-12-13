@@ -1317,3 +1317,21 @@ button {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* Performance aggregation table (性能测试 page). */
+.bench-performance-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+
+.bench-performance-table th,
+.bench-performance-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-muted);
+}
+
+.bench-performance-table th {
+  color: var(--muted);
+  font-weight: 600;
+}

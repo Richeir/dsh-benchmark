@@ -18,7 +18,6 @@ interface SourceSelection {
 
 const DEFAULT_SETTINGS: Settings = {
   theme: "system",
-  lastWorkspaceId: null,
   dshOpsSourceDir: null,
   dshLiveCompactSourceDir: null,
 };
