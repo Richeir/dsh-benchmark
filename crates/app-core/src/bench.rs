@@ -129,6 +129,28 @@ pub struct BenchmarkTask {
     pub session_cwd: Option<String>,
     pub verify: BenchmarkVerify,
     pub error: Option<String>,
+    /// How many of the planned attempts passed.
+    pub passed_count: i32,
+    /// Per-attempt verdicts; empty for legacy runs imported before attempts.
+    #[serde(default)]
+    pub attempts: Vec<BenchmarkAttempt>,
+}
+
+/// One attempt of a repeated task run; the aggregate fields above describe
+/// the last attempt, while `ok` requires every attempt to pass.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkAttempt {
+    pub attempt: i32,
+    pub ok: bool,
+    pub completed: bool,
+    pub timed_out: bool,
+    pub cancelled: bool,
+    pub elapsed_ms: i32,
+    pub total_tokens: i32,
+    pub transcript_path: String,
+    pub session_path: Option<String>,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -191,6 +213,29 @@ struct SummaryTask {
     session: Option<SummarySession>,
     #[serde(default)]
     verify: BenchmarkVerify,
+    error: Option<String>,
+    #[serde(default)]
+    attempts: Vec<SummaryAttempt>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SummaryAttempt {
+    #[serde(default)]
+    attempt: i32,
+    #[serde(default)]
+    ok: bool,
+    #[serde(default)]
+    completed: bool,
+    #[serde(default)]
+    timed_out: bool,
+    #[serde(default)]
+    cancelled: bool,
+    #[serde(default)]
+    elapsed_ms: i32,
+    session: Option<SummarySession>,
+    #[serde(default)]
+    transcript_path: String,
     error: Option<String>,
 }
 
@@ -459,6 +504,34 @@ impl QueryManager {
             .iter()
             .map(|task| {
                 let session = task.session.as_ref();
+                let attempts: Vec<BenchmarkAttempt> = task
+                    .attempts
+                    .iter()
+                    .map(|attempt| BenchmarkAttempt {
+                        attempt: attempt.attempt,
+                        ok: attempt.ok,
+                        completed: attempt.completed,
+                        timed_out: attempt.timed_out,
+                        cancelled: attempt.cancelled,
+                        elapsed_ms: attempt.elapsed_ms,
+                        total_tokens: attempt
+                            .session
+                            .as_ref()
+                            .map(|summary| summary.total_tokens)
+                            .unwrap_or(0),
+                        transcript_path: attempt.transcript_path.clone(),
+                        session_path: attempt
+                            .session
+                            .as_ref()
+                            .and_then(|summary| summary.path.clone()),
+                        error: attempt.error.clone(),
+                    })
+                    .collect();
+                let passed_count = if attempts.is_empty() {
+                    i32::from(task.ok)
+                } else {
+                    attempts.iter().filter(|attempt| attempt.ok).count() as i32
+                };
                 BenchmarkTask {
                     run_id: run_id.to_string(),
                     task_id: task.task_id.clone(),
@@ -492,6 +565,8 @@ impl QueryManager {
                     session_cwd: session.and_then(|session| session.cwd.clone()),
                     verify: task.verify.clone(),
                     error: task.error.clone(),
+                    passed_count,
+                    attempts,
                 }
             })
             .collect();
@@ -641,6 +716,90 @@ mod tests {
       ]
     }"#;
 
+    /// A repeated task: two attempts, one passed. The aggregate is strict.
+    const REPEATED_SUMMARY: &str = r#"{
+      "name": "test-repeat",
+      "startedAt": "2026-12-13T10:00:00.000Z",
+      "finishedAt": "2026-12-13T10:00:40.000Z",
+      "sourceHome": "C:/Users/test/.dsh",
+      "runHome": "C:/runs/test-repeat/home",
+      "artifacts": "C:/runs/test-repeat",
+      "ok": false,
+      "passed": 0,
+      "failed": 1,
+      "cancelled": false,
+      "tasks": [
+        {
+          "taskId": "csv-sum",
+          "title": "CSV sum",
+          "prompt": "sum it",
+          "workspace": "C:/runs/test-repeat/workspaces/csv-sum",
+          "workspaceTitle": "bench-csv-sum",
+          "fixtureSha256": "fixture-hash",
+          "transcriptPath": "C:/runs/test-repeat/tasks/csv-sum/transcript.json",
+          "startedAt": "2026-12-13T10:00:00.000Z",
+          "finishedAt": "2026-12-13T10:00:40.000Z",
+          "elapsedMs": 40000,
+          "completed": true,
+          "timedOut": false,
+          "cancelled": false,
+          "workspaceCwdMatches": true,
+          "ok": false,
+          "session": {
+            "slug": "slug",
+            "path": "C:/runs/test-repeat/home/sessions/slug/session-b/session.v4.jsonl.zstd",
+            "cwd": "C:/runs/test-repeat/workspaces/csv-sum",
+            "agentPreset": "ops-ptc",
+            "provider": "douyin",
+            "model": "deepseek-v4-1-flash",
+            "turns": 1,
+            "steps": 2,
+            "toolCalls": 1,
+            "inputTokens": 100,
+            "outputTokens": 50,
+            "cacheReadTokens": 0,
+            "totalTokens": 150
+          },
+          "verify": {
+            "passed": false,
+            "checks": [
+              {"type": "fileEquals", "path": "answer.txt", "passed": false, "detail": "mismatch"}
+            ]
+          },
+          "attempts": [
+            {
+              "attempt": 1,
+              "ok": true,
+              "completed": true,
+              "timedOut": false,
+              "cancelled": false,
+              "elapsedMs": 20000,
+              "session": {
+                "path": "C:/runs/test-repeat/home/sessions/slug/session-a/session.v4.jsonl.zstd",
+                "totalTokens": 300
+              },
+              "transcriptPath": "C:/runs/test-repeat/tasks/csv-sum/attempts/1/transcript.json",
+              "error": null
+            },
+            {
+              "attempt": 2,
+              "ok": false,
+              "completed": true,
+              "timedOut": false,
+              "cancelled": false,
+              "elapsedMs": 20000,
+              "session": {
+                "path": "C:/runs/test-repeat/home/sessions/slug/session-b/session.v4.jsonl.zstd",
+                "totalTokens": 150
+              },
+              "transcriptPath": "C:/runs/test-repeat/tasks/csv-sum/attempts/2/transcript.json",
+              "error": "verify failed"
+            }
+          ]
+        }
+      ]
+    }"#;
+
     #[test]
     fn benchmark_summary_round_trip() {
         let database = test_db();
@@ -680,6 +839,7 @@ mod tests {
         let task = &tasks[0];
         assert_eq!(task.task_id, "config-hunt");
         assert!(task.ok);
+        assert_eq!(task.passed_count, 1);
         assert!(task.workspace_cwd_matches);
         assert_eq!(task.total_tokens, 72_520);
         assert_eq!(task.input_tokens, 2_204);
@@ -687,6 +847,31 @@ mod tests {
         assert_eq!(task.cache_read_tokens, 69_888);
         assert_eq!(task.verify.checks.len(), 1);
         assert_eq!(task.verify.checks[0].check_type, "fileEquals");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn repeated_task_summary_imports_attempts() {
+        let database = test_db();
+        let dir = artifact_dir("attempts");
+        let run_id = "run-attempts";
+        database
+            .create_benchmark_run(run_id, &dir, &dir, None, None, &["csv-sum".to_string()])
+            .expect("create");
+
+        std::fs::write(dir.join("summary.json"), REPEATED_SUMMARY).expect("summary");
+        let finished = database.finish_benchmark_run(run_id, &dir).expect("finish");
+        assert_eq!(finished.status, "failed");
+
+        let tasks = database.list_benchmark_tasks(run_id).expect("tasks");
+        assert_eq!(tasks.len(), 1);
+        let task = &tasks[0];
+        assert!(!task.ok);
+        assert_eq!(task.passed_count, 1);
+        assert_eq!(task.attempts.len(), 2);
+        assert!(task.attempts[0].ok);
+        assert!(!task.attempts[1].ok);
+        assert_eq!(task.attempts[1].error.as_deref(), Some("verify failed"));
         std::fs::remove_dir_all(dir).ok();
     }
 

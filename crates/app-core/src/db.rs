@@ -2,19 +2,16 @@
 //!
 //! Everything used to live in SQLite now lives as small JSON documents under
 //! the user's home directory (`~/.tranquillitatis-lab/dsh-benchmark` by
-//! default): settings,
-//! workspace entries, test presets, benchmark run metadata, and an append-only
-//! change outbox (`changes.jsonl`) so other processes still notice writes.
+//! default): settings, test presets, benchmark run metadata, and an
+//! append-only change outbox (`changes.jsonl`) so other processes still
+//! notice writes.
 //!
 //! A process-wide mutex serializes reads and writes; every operation reloads
 //! from disk first, so an external writer's changes are observed just like
 //! they were with the database. Writes go through a temporary file and a
 //! rename, so a crash never leaves a half-written document behind.
 
-use crate::models::{
-    AnyModel, Entry, EntryInput, ModelChange, ModelPayload, Settings, TestPreset, TestPresetInput,
-    UpdateSource, Workspace,
-};
+use crate::models::{AnyModel, ModelChange, ModelPayload, Settings, TestPreset, TestPresetInput, UpdateSource};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
@@ -125,24 +122,12 @@ pub(crate) fn bench_settings_path(root: &Path) -> PathBuf {
     root.join("bench-settings.json")
 }
 
-fn workspace_path(root: &Path) -> PathBuf {
-    root.join("workspace-data.json")
-}
-
 fn presets_path(root: &Path) -> PathBuf {
     root.join("test-presets.json")
 }
 
 fn changes_path(root: &Path) -> PathBuf {
     root.join("changes.jsonl")
-}
-
-#[derive(Serialize, Deserialize)]
-struct WorkspaceDoc {
-    #[serde(default)]
-    workspaces: Vec<Workspace>,
-    #[serde(default)]
-    entries: Vec<Entry>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -241,40 +226,13 @@ impl QueryManager {
             });
         }
 
-        let mut workspace_doc = self.load_workspaces()?;
-        if workspace_doc.workspaces.is_empty() {
-            let now = utc_now();
-            let workspace = Workspace {
-                id: Uuid::new_v4().to_string(),
-                name: "My Workspace".to_string(),
-                created_at: now.clone(),
-                updated_at: now,
-            };
-            workspace_doc.workspaces.push(workspace.clone());
-            self.write_workspaces_file(&workspace_doc)?;
-            events.push(ModelPayload {
-                model: AnyModel::Workspace(workspace),
-                change: ModelChange::Upsert { created: true },
-                update_source: UpdateSource::Background,
-            });
-        }
+        prune_retired_outbox_models(&self.inner.root)?;
 
         for event in events {
             let _ = self.inner.events_tx.send(event);
         }
 
         Ok(())
-    }
-
-    fn load_workspaces(&self) -> Result<WorkspaceDoc> {
-        Ok(read_document(&workspace_path(&self.inner.root))?.unwrap_or(WorkspaceDoc {
-            workspaces: Vec::new(),
-            entries: Vec::new(),
-        }))
-    }
-
-    fn write_workspaces_file(&self, doc: &WorkspaceDoc) -> Result<()> {
-        write_document(&workspace_path(&self.inner.root), doc)
     }
 
     fn load_presets(&self) -> Result<PresetDoc> {
@@ -289,109 +247,6 @@ impl QueryManager {
 
     fn write_settings_file(&self, settings: &Settings) -> Result<()> {
         write_document(&settings_path(&self.inner.root), settings)
-    }
-
-    pub fn list_workspaces(&self) -> Result<Vec<Workspace>> {
-        let _lock = self.lock();
-        let mut workspaces = self.load_workspaces()?.workspaces;
-        workspaces.sort_by(|left, right| {
-            (&left.created_at, &left.id).cmp(&(&right.created_at, &right.id))
-        });
-        Ok(workspaces)
-    }
-
-    pub fn workspace_exists(&self, id: &str) -> Result<bool> {
-        let _lock = self.lock();
-        Ok(self
-            .load_workspaces()?
-            .workspaces
-            .iter()
-            .any(|workspace| workspace.id == id))
-    }
-
-    pub fn list_entries(&self, workspace_id: &str) -> Result<Vec<Entry>> {
-        let _lock = self.lock();
-        let mut entries: Vec<Entry> = self
-            .load_workspaces()?
-            .entries
-            .into_iter()
-            .filter(|entry| entry.workspace_id == workspace_id)
-            .collect();
-        entries.sort_by(|left, right| {
-            left.sort_priority
-                .partial_cmp(&right.sort_priority)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| (&left.created_at, &left.id).cmp(&(&right.created_at, &right.id)))
-        });
-        Ok(entries)
-    }
-
-    pub fn get_entry(&self, id: &str) -> Result<Option<Entry>> {
-        let _lock = self.lock();
-        Ok(self
-            .load_workspaces()?
-            .entries
-            .into_iter()
-            .find(|entry| entry.id == id))
-    }
-
-    pub fn upsert_entry(&self, input: EntryInput, source: &UpdateSource) -> Result<Entry> {
-        let _lock = self.lock();
-        let id = input
-            .id
-            .clone()
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
-
-        let mut doc = self.load_workspaces()?;
-        let existing = doc.entries.iter().find(|entry| entry.id == id);
-        let sort_priority = input
-            .sort_priority
-            .or_else(|| existing.map(|entry| entry.sort_priority))
-            .unwrap_or(0.0);
-
-        let now = utc_now();
-        let entry = Entry {
-            id: id.clone(),
-            workspace_id: input.workspace_id,
-            title: input.title,
-            body: input.body,
-            sort_priority,
-            created_at: existing
-                .map(|entry| entry.created_at.clone())
-                .unwrap_or_else(|| now.clone()),
-            updated_at: now,
-        };
-        let created = existing.is_none();
-
-        doc.entries.retain(|entry| entry.id != id);
-        doc.entries.push(entry.clone());
-        self.write_workspaces_file(&doc)?;
-
-        self.record_change(&ModelPayload {
-            model: AnyModel::Entry(entry.clone()),
-            change: ModelChange::Upsert { created },
-            update_source: source.clone(),
-        })?;
-
-        Ok(entry)
-    }
-
-    pub fn delete_entry(&self, id: &str, source: &UpdateSource) -> Result<()> {
-        let _lock = self.lock();
-        let mut doc = self.load_workspaces()?;
-        let Some(position) = doc.entries.iter().position(|entry| entry.id == id) else {
-            return Ok(());
-        };
-        let entry = doc.entries.remove(position);
-        self.write_workspaces_file(&doc)?;
-
-        self.record_change(&ModelPayload {
-            model: AnyModel::Entry(entry),
-            change: ModelChange::Delete,
-            update_source: source.clone(),
-        })?;
-
-        Ok(())
     }
 
     pub fn get_settings(&self) -> Result<Settings> {
@@ -531,6 +386,34 @@ impl QueryManager {
     }
 }
 
+/// Drop outbox lines for models that no longer exist. The `workspace` and
+/// `entry` models were retired when the product narrowed to benchmarking;
+/// leftover lines would otherwise stall `poll_changes`, because an
+/// unparseable line stops the cursor. Outbox ids are line order and the poll
+/// cursor starts from the current line count at boot, so rewriting here is
+/// safe.
+fn prune_retired_outbox_models(root: &Path) -> Result<()> {
+    let path = changes_path(root);
+    let Ok(text) = fs::read_to_string(&path) else {
+        return Ok(());
+    };
+    let retired = |line: &str| {
+        line.contains("\"modelType\":\"workspace\"") || line.contains("\"modelType\":\"entry\"")
+    };
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    let kept: Vec<&str> = lines.iter().copied().filter(|line| !retired(line)).collect();
+    if kept.len() == lines.len() {
+        return Ok(());
+    }
+    let mut rewritten = String::new();
+    for line in &kept {
+        rewritten.push_str(line);
+        rewritten.push('\n');
+    }
+    fs::write(&path, rewritten)?;
+    Ok(())
+}
+
 fn read_change_lines(root: &Path) -> Result<Vec<String>> {
     match fs::read_to_string(changes_path(root)) {
         Ok(text) => Ok(text
@@ -564,36 +447,31 @@ mod tests {
     fn bootstrap_is_idempotent() {
         let (database, _rx) = test_db();
         database.bootstrap().expect("second bootstrap");
-
-        let workspaces = database.list_workspaces().expect("workspaces");
-        assert_eq!(workspaces.len(), 1);
+        assert_eq!(database.list_test_presets().expect("presets").len(), 1);
     }
 
     #[test]
-    fn entry_write_emits_after_commit_and_is_recorded_in_outbox() {
+    fn settings_write_emits_after_commit_and_is_recorded_in_outbox() {
         let (database, rx) = test_db();
         drain(&rx);
-        let workspace = database.list_workspaces().expect("workspaces").remove(0);
         let cursor = database.latest_change_id().expect("cursor");
 
-        let entry = database
-            .upsert_entry(
-                EntryInput {
-                    id: None,
-                    workspace_id: workspace.id,
-                    title: "First entry".to_string(),
-                    body: "body".to_string(),
-                    sort_priority: Some(1.0),
+        database
+            .set_settings(
+                Settings {
+                    theme: "dark".to_string(),
+                    dsh_ops_source_dir: None,
+                    dsh_live_compact_source_dir: None,
                 },
                 &UpdateSource::Window {
                     label: "main".to_string(),
                 },
             )
-            .expect("upsert");
+            .expect("set settings");
 
         let event = rx.recv().expect("local event");
         match event.model {
-            AnyModel::Entry(model) => assert_eq!(model.id, entry.id),
+            AnyModel::Settings(model) => assert_eq!(model.theme, "dark"),
             other => panic!("unexpected model: {other:?}"),
         }
 
@@ -603,52 +481,68 @@ mod tests {
             "window events must not be replayed by the poller"
         );
         assert!(next_cursor > cursor);
-
-        let stored = database.get_entry(&entry.id).expect("read").expect("entry");
-        assert_eq!(stored.title, "First entry");
     }
 
     #[test]
-    fn delete_is_idempotent_and_emits_once() {
-        let (database, rx) = test_db();
-        drain(&rx);
-        let workspace = database.list_workspaces().expect("workspaces").remove(0);
+    fn external_writer_changes_are_polled_by_a_second_instance() {
+        let root = std::env::temp_dir().join(format!("dsh-core-outbox-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).expect("root");
+        let (events_tx, _events_rx) = mpsc::channel();
+        let local = QueryManager::new(root.clone(), events_tx);
+        local.bootstrap().expect("bootstrap");
+        let cursor = local.latest_change_id().expect("cursor");
 
-        let entry = database
-            .upsert_entry(
-                EntryInput {
-                    id: None,
-                    workspace_id: workspace.id,
-                    title: "Delete me".to_string(),
-                    body: String::new(),
-                    sort_priority: None,
+        // A second QueryManager on the same root simulates another process:
+        // its own mutex and event channel, shared disk state.
+        let (external_tx, _external_rx) = mpsc::channel();
+        let external = QueryManager::new(root.clone(), external_tx);
+        external
+            .set_settings(
+                Settings {
+                    theme: "light".to_string(),
+                    dsh_ops_source_dir: None,
+                    dsh_live_compact_source_dir: None,
                 },
-                &UpdateSource::Window {
-                    label: "main".to_string(),
-                },
+                &UpdateSource::Background,
             )
-            .expect("upsert");
-        drain(&rx);
+            .expect("external write");
 
-        database
-            .delete_entry(
-                &entry.id,
-                &UpdateSource::Window {
-                    label: "main".to_string(),
-                },
-            )
-            .expect("delete");
-        assert!(rx.try_recv().is_ok(), "delete should emit an event");
+        let (polled, next_cursor) = local.poll_changes(cursor, 200).expect("poll");
+        assert_eq!(polled.len(), 1);
+        match &polled[0].model {
+            AnyModel::Settings(model) => assert_eq!(model.theme, "light"),
+            other => panic!("unexpected model: {other:?}"),
+        }
+        assert!(next_cursor > cursor);
 
-        database
-            .delete_entry(
-                &entry.id,
-                &UpdateSource::Window {
-                    label: "main".to_string(),
-                },
-            )
-            .expect("second delete");
-        assert!(database.get_entry(&entry.id).expect("read").is_none());
+        assert_eq!(local.get_settings().expect("get").theme, "light");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn bootstrap_prunes_retired_workspace_and_entry_outbox_lines() {
+        let root = std::env::temp_dir().join(format!("dsh-core-prune-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).expect("root");
+        let (events_tx, _events_rx) = mpsc::channel();
+        let database = QueryManager::new(root.clone(), events_tx);
+        database.bootstrap().expect("bootstrap");
+
+        fs::write(
+            changes_path(&root),
+            concat!(
+                "{\"model\":{\"modelType\":\"workspace\",\"data\":{\"id\":\"w1\"}},\"change\":{\"type\":\"upsert\",\"created\":true},\"updateSource\":{\"type\":\"window\",\"label\":\"main\"}}\n",
+                "{\"model\":{\"modelType\":\"entry\",\"data\":{\"id\":\"e1\"}},\"change\":{\"type\":\"delete\"},\"updateSource\":{\"type\":\"background\"}}\n",
+                "{\"model\":{\"modelType\":\"settings\",\"data\":{\"theme\":\"dark\"}},\"change\":{\"type\":\"upsert\",\"created\":true},\"updateSource\":{\"type\":\"window\",\"label\":\"main\"}}\n",
+            ),
+        )
+        .expect("outbox");
+
+        database.bootstrap().expect("second bootstrap");
+
+        let lines = read_change_lines(&root).expect("lines");
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("\"modelType\":\"settings\""));
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]
@@ -790,7 +684,6 @@ mod tests {
         let (database, _rx) = test_db();
         let settings = Settings {
             theme: "dark".to_string(),
-            last_workspace_id: Some("workspace".to_string()),
             dsh_ops_source_dir: Some("D:\\dev\\github\\dsh-ops".to_string()),
             dsh_live_compact_source_dir: Some("D:\\dev\\github\\dsh-live-compact".to_string()),
         };
@@ -805,7 +698,6 @@ mod tests {
 
         let stored = database.get_settings().expect("get settings");
         assert_eq!(stored.theme, "dark");
-        assert_eq!(stored.last_workspace_id.as_deref(), Some("workspace"));
         assert_eq!(
             stored.dsh_ops_source_dir.as_deref(),
             Some("D:\\dev\\github\\dsh-ops")

@@ -1,6 +1,8 @@
-//! Job Object helpers. Windows owns the runner process tree here (plan §7);
-//! the non-Windows stubs only exist so the crate compiles and
-//! `Supervisor::available()` can answer no.
+//! Process tree cancellation helpers. Windows owns the runner process tree
+//! with Job Objects; other platforms put the child in its own process group
+//! (`process_group(0)` at spawn) and signal the whole group. The non-Windows
+//! path compiles on macOS/Linux; the Windows path is what local runs and CI
+//! exercise here.
 
 #[cfg(windows)]
 mod imp {
@@ -48,6 +50,11 @@ mod imp {
         }
     }
 
+    /// Job termination is already forceful; escalation has nothing to do.
+    pub fn escalate(_handle: Handle) -> Result<(), String> {
+        Ok(())
+    }
+
     pub fn close(handle: Handle) {
         if handle == 0 {
             return;
@@ -60,18 +67,39 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
+    /// The child's pid doubles as its process group id (`process_group(0)`).
     pub type Handle = isize;
 
-    pub fn attach(_pid: u32) -> Result<Handle, String> {
-        Err("job objects are Windows-only".to_string())
+    pub fn attach(pid: u32) -> Result<Handle, String> {
+        Ok(pid as isize)
     }
 
-    pub fn terminate(_handle: Handle) -> Result<(), String> {
-        Ok(())
+    fn signal(handle: Handle, sig: i32) -> Result<(), String> {
+        // A negative pid addresses the whole process group.
+        unsafe {
+            if libc::kill(-(handle as i32), sig) == 0 {
+                Ok(())
+            } else {
+                Err(format!(
+                    "kill -{sig} {handle}: {}",
+                    std::io::Error::last_os_error()
+                ))
+            }
+        }
+    }
+
+    /// Ask the tree to stop; the runner's SIGTERM handler runs its cleanup.
+    pub fn terminate(handle: Handle) -> Result<(), String> {
+        signal(handle, libc::SIGTERM)
+    }
+
+    /// Force the tree down when it ignored the graceful signal.
+    pub fn escalate(handle: Handle) -> Result<(), String> {
+        signal(handle, libc::SIGKILL)
     }
 
     pub fn close(_handle: Handle) {}
 }
 
 pub use imp::Handle;
-pub use imp::{attach, close, terminate};
+pub use imp::{attach, close, escalate, terminate};

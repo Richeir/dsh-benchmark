@@ -1,6 +1,6 @@
 pub use app_core::{
-    BenchmarkCheck, BenchmarkRun, BenchmarkSettings, BenchmarkTask, BenchmarkVerify, Entry,
-    EntryInput, ModelPayload, Settings, TestPreset, TestPresetInput, Workspace,
+    BenchmarkAttempt, BenchmarkCheck, BenchmarkRun, BenchmarkSettings, BenchmarkTask,
+    BenchmarkVerify, ModelPayload, Settings, TestPreset, TestPresetInput,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -15,34 +15,6 @@ pub struct AppMetadata {
     pub app_version: String,
     pub schema_version: i32,
     pub capabilities: Vec<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceListReq {}
-
-#[derive(Debug, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct EntryListReq {
-    pub workspace_id: String,
-}
-
-#[derive(Debug, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct EntryGetReq {
-    pub id: String,
-}
-
-#[derive(Debug, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct EntryUpsertReq {
-    pub entry: EntryInput,
-}
-
-#[derive(Debug, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct EntryDeleteReq {
-    pub id: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -250,6 +222,105 @@ pub struct BenchmarkRunOpenDirectoryReq {
     pub run_id: String,
 }
 
+/// Mirror a finished run's sessions into a normal DSH home so they appear in
+/// the desktop app's Session list. Absent `targetHome` resolves to the saved
+/// benchmark default, then `$DSH_HOME` / `~/.dsh`.
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkExportSessionReq {
+    pub run_id: String,
+    #[serde(default)]
+    pub target_home: Option<String>,
+}
+
+/// One session the mirror copied into the target home.
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkMirroredSession {
+    pub task_id: String,
+    pub session_id: String,
+    pub slug: String,
+    pub workspace: String,
+    pub workspace_id: String,
+    pub title: String,
+    pub new_workspace: bool,
+    pub session_copied: bool,
+    pub cache_copied: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkExportSessionRes {
+    pub target_home: String,
+    pub mirrored: Vec<BenchmarkMirroredSession>,
+}
+
+/// One page of the run's `events.ndjson`; the file stays the archive.
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkRunEventsReq {
+    pub run_id: String,
+    /// First line to return (0-based, oldest first); absent means 0.
+    #[serde(default)]
+    pub offset: Option<u32>,
+    /// Lines to return; absent means 200, capped at 5000.
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkRunEventsRes {
+    pub total: u32,
+    pub lines: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkPerformanceReq {}
+
+/// Aggregated result of one task across every finished run.
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkTaskPerformance {
+    pub task_id: String,
+    pub runs: u32,
+    pub passed: u32,
+    pub pass_rate: f64,
+    pub avg_elapsed_ms: f64,
+    pub avg_total_tokens: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkPerformance {
+    pub finished_runs: u32,
+    pub tasks: Vec<BenchmarkTaskPerformance>,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginDiagnosticsReq {}
+
+/// One configured plugin source tree and what was found in it.
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginStatus {
+    pub id: String,
+    pub name: String,
+    /// Source directory from settings; absent means not configured.
+    pub source_dir: Option<String>,
+    pub configured: bool,
+    pub directory_exists: bool,
+    pub has_package_json: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginDiagnostics {
+    pub plugins: Vec<PluginStatus>,
+}
+
 /// One line of the runner's `events.ndjson`, delivered to the UI as
 /// `bench://event`. Unknown runner fields are allowed.
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -280,11 +351,6 @@ pub struct BenchmarkRunDetail {
 #[ts(export)]
 pub struct RpcSchema {
     pub app_metadata: (AppMetadataReq, AppMetadata),
-    pub workspace_list: (WorkspaceListReq, Vec<Workspace>),
-    pub entry_list: (EntryListReq, Vec<Entry>),
-    pub entry_get: (EntryGetReq, Entry),
-    pub entry_upsert: (EntryUpsertReq, Entry),
-    pub entry_delete: (EntryDeleteReq, ()),
     pub settings_get: (SettingsGetReq, Settings),
     pub settings_set: (SettingsSetReq, Settings),
     pub system_status: (SystemStatusReq, SystemStatus),
@@ -301,10 +367,14 @@ pub struct RpcSchema {
     pub benchmark_run_delete: (BenchmarkRunDeleteReq, ()),
     pub benchmark_artifact_read: (BenchmarkArtifactReadReq, BenchmarkArtifactReadRes),
     pub benchmark_run_open_directory: (BenchmarkRunOpenDirectoryReq, ()),
+    pub benchmark_export_session: (BenchmarkExportSessionReq, BenchmarkExportSessionRes),
+    pub benchmark_run_events: (BenchmarkRunEventsReq, BenchmarkRunEventsRes),
+    pub benchmark_performance: (BenchmarkPerformanceReq, BenchmarkPerformance),
     pub benchmark_settings_get: (BenchmarkSettingsGetReq, BenchmarkSettings),
     pub benchmark_settings_set: (BenchmarkSettingsSetReq, BenchmarkSettings),
     pub benchmark_task_catalog: (BenchmarkTaskCatalogReq, Vec<BenchmarkTaskCatalogItem>),
     pub benchmark_profile_inspect: (BenchmarkProfileInspectReq, BenchmarkProfileInspect),
+    pub plugin_diagnostics: (PluginDiagnosticsReq, PluginDiagnostics),
 }
 
 #[derive(TS)]
@@ -316,11 +386,6 @@ pub struct RpcEventSchema {
 
 pub const COMMANDS: &[&str] = &[
     "app_metadata",
-    "workspace_list",
-    "entry_list",
-    "entry_get",
-    "entry_upsert",
-    "entry_delete",
     "settings_get",
     "settings_set",
     "system_status",
@@ -337,8 +402,12 @@ pub const COMMANDS: &[&str] = &[
     "benchmark_run_delete",
     "benchmark_artifact_read",
     "benchmark_run_open_directory",
+    "benchmark_export_session",
+    "benchmark_run_events",
+    "benchmark_performance",
     "benchmark_settings_get",
     "benchmark_settings_set",
     "benchmark_task_catalog",
     "benchmark_profile_inspect",
+    "plugin_diagnostics",
 ];

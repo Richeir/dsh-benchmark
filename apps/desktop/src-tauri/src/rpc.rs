@@ -3,14 +3,16 @@ use app_core::{BenchmarkRun, QueryManager};
 use app_rpc::{RpcError, RpcRouter, rpc_handler_async};
 use app_rpc_schema::{
     AppMetadata, AppMetadataReq, BenchmarkArtifactReadReq, BenchmarkArtifactReadRes,
-    BenchmarkProfileInspect, BenchmarkProfileInspectReq, BenchmarkRunCancelReq,
-    BenchmarkRunDeleteReq, BenchmarkRunDetail, BenchmarkRunGetReq, BenchmarkRunListReq,
+    BenchmarkExportSessionReq, BenchmarkExportSessionRes, BenchmarkMirroredSession,
+    BenchmarkPerformance, BenchmarkPerformanceReq, BenchmarkProfileInspect,
+    BenchmarkProfileInspectReq, BenchmarkRunCancelReq, BenchmarkRunDeleteReq, BenchmarkRunDetail,
+    BenchmarkRunEventsReq, BenchmarkRunEventsRes, BenchmarkRunGetReq, BenchmarkRunListReq,
     BenchmarkRunOpenDirectoryReq, BenchmarkRunStartReq, BenchmarkRunStartRes, BenchmarkSettings,
     BenchmarkSettingsGetReq, BenchmarkSettingsSetReq, BenchmarkTaskCatalogItem,
-    BenchmarkTaskCatalogReq, DatabaseInfo, DatabaseInfoReq, Entry, EntryDeleteReq, EntryGetReq,
-    EntryListReq, EntryUpsertReq, OpenDatabaseDirectoryReq, PickDirectoryReq, Settings,
-    SettingsGetReq, SettingsSetReq, SystemStatus, SystemStatusReq, TestPreset, TestPresetDeleteReq,
-    TestPresetListReq, TestPresetUpsertReq, Workspace, WorkspaceListReq,
+    BenchmarkTaskCatalogReq, DatabaseInfo, DatabaseInfoReq, OpenDatabaseDirectoryReq,
+    PickDirectoryReq, PluginDiagnostics, PluginDiagnosticsReq, Settings, SettingsGetReq,
+    SettingsSetReq, SystemStatus, SystemStatusReq, TestPreset, TestPresetDeleteReq,
+    TestPresetListReq, TestPresetUpsertReq,
 };
 use serde_json::Value;
 use tauri::{Manager, State, WebviewWindow};
@@ -85,17 +87,20 @@ impl Host for AppCtx {
         bench_runner::Supervisor::delete_artifacts(root, dir)
             .map_err(|error| CommandError::Runner(error.to_string()))
     }
+
+    fn export_benchmark_sessions(
+        &self,
+        artifact_dir: &std::path::Path,
+        target_home: &std::path::Path,
+    ) -> Result<Vec<BenchmarkMirroredSession>, CommandError> {
+        crate::bench::export_sessions(&self.supervised, artifact_dir, target_home)
+    }
 }
 
 pub fn build_router() -> RpcRouter<AppCtx> {
     let mut router = RpcRouter::new();
 
     router.register("app_metadata", rpc_handler_async!(app_metadata));
-    router.register("workspace_list", rpc_handler_async!(workspace_list));
-    router.register("entry_list", rpc_handler_async!(entry_list));
-    router.register("entry_get", rpc_handler_async!(entry_get));
-    router.register("entry_upsert", rpc_handler_async!(entry_upsert));
-    router.register("entry_delete", rpc_handler_async!(entry_delete));
     router.register("settings_get", rpc_handler_async!(settings_get));
     router.register("settings_set", rpc_handler_async!(settings_set));
     router.register("system_status", rpc_handler_async!(system_status));
@@ -131,6 +136,18 @@ pub fn build_router() -> RpcRouter<AppCtx> {
         rpc_handler_async!(benchmark_run_open_directory),
     );
     router.register(
+        "benchmark_export_session",
+        rpc_handler_async!(benchmark_export_session),
+    );
+    router.register(
+        "benchmark_run_events",
+        rpc_handler_async!(benchmark_run_events),
+    );
+    router.register(
+        "benchmark_performance",
+        rpc_handler_async!(benchmark_performance),
+    );
+    router.register(
         "benchmark_settings_get",
         rpc_handler_async!(benchmark_settings_get),
     );
@@ -145,6 +162,10 @@ pub fn build_router() -> RpcRouter<AppCtx> {
     router.register(
         "benchmark_profile_inspect",
         rpc_handler_async!(benchmark_profile_inspect),
+    );
+    router.register(
+        "plugin_diagnostics",
+        rpc_handler_async!(plugin_diagnostics),
     );
 
     router
@@ -172,29 +193,6 @@ pub async fn rpc(
 
 async fn app_metadata(ctx: AppCtx, request: AppMetadataReq) -> Result<AppMetadata, CommandError> {
     Ok(app_commands::app_metadata(&ctx, request)?)
-}
-
-async fn workspace_list(
-    ctx: AppCtx,
-    request: WorkspaceListReq,
-) -> Result<Vec<Workspace>, CommandError> {
-    Ok(app_commands::workspace_list(&ctx, request)?)
-}
-
-async fn entry_list(ctx: AppCtx, request: EntryListReq) -> Result<Vec<Entry>, CommandError> {
-    Ok(app_commands::entry_list(&ctx, request)?)
-}
-
-async fn entry_get(ctx: AppCtx, request: EntryGetReq) -> Result<Entry, CommandError> {
-    Ok(app_commands::entry_get(&ctx, request)?)
-}
-
-async fn entry_upsert(ctx: AppCtx, request: EntryUpsertReq) -> Result<Entry, CommandError> {
-    Ok(app_commands::entry_upsert(&ctx, request)?)
-}
-
-async fn entry_delete(ctx: AppCtx, request: EntryDeleteReq) -> Result<(), CommandError> {
-    Ok(app_commands::entry_delete(&ctx, request)?)
 }
 
 async fn settings_get(ctx: AppCtx, request: SettingsGetReq) -> Result<Settings, CommandError> {
@@ -319,6 +317,27 @@ async fn benchmark_run_open_directory(
     Ok(app_commands::benchmark_run_open_directory(&ctx, request)?)
 }
 
+async fn benchmark_export_session(
+    ctx: AppCtx,
+    request: BenchmarkExportSessionReq,
+) -> Result<BenchmarkExportSessionRes, CommandError> {
+    Ok(app_commands::benchmark_export_session(&ctx, request)?)
+}
+
+async fn benchmark_run_events(
+    ctx: AppCtx,
+    request: BenchmarkRunEventsReq,
+) -> Result<BenchmarkRunEventsRes, CommandError> {
+    Ok(app_commands::benchmark_run_events(&ctx, request)?)
+}
+
+async fn benchmark_performance(
+    ctx: AppCtx,
+    request: BenchmarkPerformanceReq,
+) -> Result<BenchmarkPerformance, CommandError> {
+    Ok(app_commands::benchmark_performance(&ctx, request)?)
+}
+
 async fn benchmark_settings_get(
     ctx: AppCtx,
     request: BenchmarkSettingsGetReq,
@@ -345,4 +364,11 @@ async fn benchmark_profile_inspect(
     request: BenchmarkProfileInspectReq,
 ) -> Result<BenchmarkProfileInspect, CommandError> {
     Ok(app_commands::benchmark_profile_inspect(&ctx, request)?)
+}
+
+async fn plugin_diagnostics(
+    ctx: AppCtx,
+    request: PluginDiagnosticsReq,
+) -> Result<PluginDiagnostics, CommandError> {
+    Ok(app_commands::plugin_diagnostics(&ctx, request)?)
 }

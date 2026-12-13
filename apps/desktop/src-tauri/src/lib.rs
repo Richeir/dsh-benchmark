@@ -4,19 +4,23 @@ use std::time::Duration;
 use tauri::{Emitter, Manager};
 
 mod bench;
+mod logging;
 mod rpc;
 
 pub fn run() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let app_dir = app
                 .path()
                 .app_data_dir()
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
             std::fs::create_dir_all(&app_dir)?;
+
+            // The file-backed logger replaces the default stderr logging once
+            // the app data directory is known.
+            logging::init(&app_dir);
 
             if let Some(legacy) = app_core::migrate_legacy_config_root()
                 .map_err(|error| std::io::Error::other(error.to_string()))?

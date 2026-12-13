@@ -7,7 +7,10 @@
 
 use app_commands::{BenchmarkRequest, Error as CommandError};
 use app_core::QueryManager;
+use app_rpc_schema::BenchmarkMirroredSession;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -258,6 +261,88 @@ pub fn cancel_benchmark(state: &Supervised, run_id: &str) -> Result<(), CommandE
     supervisor
         .cancel(run_id)
         .map_err(|error| command_error("cancel runner", error))
+}
+
+/// Run `tools/bench/mirror.ts` against a finished run's artifact directory and
+/// report the sessions it copied into the target DSH home. The mirror needs
+/// the desktop app closed so its workspace store does not overwrite the merge.
+pub fn export_sessions(
+    state: &Supervised,
+    artifact_dir: &Path,
+    target_home: &Path,
+) -> Result<Vec<BenchmarkMirroredSession>, CommandError> {
+    let supervisor = state
+        .0
+        .supervisor
+        .as_ref()
+        .ok_or_else(|| {
+            command_error(
+                "export session",
+                "no supervisor is available (node and tools/bench/mirror.ts must be reachable)",
+            )
+        })?;
+    let script = supervisor
+        .repo_root()
+        .join("tools")
+        .join("bench")
+        .join("mirror.ts");
+    if !script.is_file() {
+        return Err(command_error(
+            "export session",
+            format!("mirror script is missing: {}", script.display()),
+        ));
+    }
+
+    let output = Command::new(supervisor.node_path())
+        .arg(&script)
+        .arg("--sweep")
+        .arg(artifact_dir)
+        .arg("--home")
+        .arg(target_home)
+        .arg("--json")
+        .current_dir(supervisor.working_dir())
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| command_error("export session", error))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !output.status.success() {
+        // mirror.ts exits 1 when nothing was mirrored; that is a runner-shaped
+        // failure, not a crash, so report it as-is.
+        let message = if stderr.is_empty() {
+            "mirror reported no sessions".to_string()
+        } else {
+            stderr
+        };
+        return Err(command_error("export session", message));
+    }
+
+    let document: Value =
+        serde_json::from_str(&stdout).map_err(|error| command_error("export session", error))?;
+    let mirrored = document
+        .get("mirrored")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    Ok(
+        mirrored
+            .into_iter()
+            .filter_map(|item| {
+                Some(BenchmarkMirroredSession {
+                    task_id: item.get("taskId")?.as_str()?.to_string(),
+                    session_id: item.get("sessionId")?.as_str()?.to_string(),
+                    slug: item.get("slug")?.as_str()?.to_string(),
+                    workspace: item.get("workspace")?.as_str()?.to_string(),
+                    workspace_id: item.get("workspaceId")?.as_str()?.to_string(),
+                    title: item.get("title")?.as_str()?.to_string(),
+                    new_workspace: item.get("newWorkspace")?.as_bool().unwrap_or(false),
+                    session_copied: item.get("sessionCopied")?.as_bool().unwrap_or(false),
+                    cache_copied: item.get("cacheCopied")?.as_bool().unwrap_or(false),
+                })
+            })
+            .collect::<Vec<_>>(),
+    )
 }
 
 /// True means "prevent this close": a supervised run is still alive, so the

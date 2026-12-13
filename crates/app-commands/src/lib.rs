@@ -1,20 +1,22 @@
 use app_core::{
-    BenchmarkRun, BenchmarkSettings, Entry, EntryInput, QueryManager, Settings, UpdateSource,
-    Workspace, new_benchmark_run_id,
+    BenchmarkRun, BenchmarkSettings, QueryManager, Settings, UpdateSource, new_benchmark_run_id,
 };
 use app_rpc_schema::{
     AppMetadata, AppMetadataReq, BenchmarkArtifactReadReq, BenchmarkArtifactReadRes,
-    BenchmarkProfileInspect, BenchmarkProfileInspectReq, BenchmarkRunCancelReq,
-    BenchmarkRunDeleteReq, BenchmarkRunDetail, BenchmarkRunGetReq, BenchmarkRunListReq,
+    BenchmarkExportSessionReq, BenchmarkExportSessionRes, BenchmarkMirroredSession,
+    BenchmarkPerformance, BenchmarkPerformanceReq, BenchmarkProfileInspect,
+    BenchmarkProfileInspectReq, BenchmarkRunCancelReq, BenchmarkRunDeleteReq, BenchmarkRunDetail,
+    BenchmarkRunEventsReq, BenchmarkRunEventsRes, BenchmarkRunGetReq, BenchmarkRunListReq,
     BenchmarkRunOpenDirectoryReq, BenchmarkRunStartReq, BenchmarkRunStartRes,
     BenchmarkSettingsGetReq, BenchmarkSettingsSetReq, BenchmarkTaskCatalogItem,
-    BenchmarkTaskCatalogReq, CheckState, DatabaseInfo, DatabaseInfoReq, EntryDeleteReq,
-    EntryGetReq, EntryListReq, EntryUpsertReq, OpenDatabaseDirectoryReq, SettingsGetReq,
+    BenchmarkTaskCatalogReq, BenchmarkTaskPerformance, CheckState, DatabaseInfo, DatabaseInfoReq,
+    OpenDatabaseDirectoryReq, PluginDiagnostics, PluginDiagnosticsReq, PluginStatus, SettingsGetReq,
     SettingsSetReq, SystemCheck, SystemStatus, SystemStatusReq, TestPreset, TestPresetDeleteReq,
-    TestPresetInput, TestPresetListReq, TestPresetUpsertReq, WorkspaceListReq,
+    TestPresetInput, TestPresetListReq, TestPresetUpsertReq,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
@@ -32,19 +34,25 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// Map a use-case error onto the structured RPC contract so the frontend
 /// receives a stable `code`, a human `message`, and a `retryable` hint instead
 /// of a flattened string. Validation and lookup failures are not retryable;
-/// only the caller decides what to do with the code.
+/// runner and I/O failures may succeed on a retry once the process or disk
+/// state changes, so they are marked retryable. The caller decides what to do
+/// with the code.
 impl From<Error> for app_rpc::RpcError {
     fn from(error: Error) -> Self {
         match &error {
             Error::Validation(message) => app_rpc::RpcError::new("validation", message.clone()),
-            Error::Runner(message) => app_rpc::RpcError::new("runner", message.clone()),
+            Error::Runner(message) => app_rpc::RpcError::new("runner", message.clone())
+                .with_retryable(true),
             Error::Core(app_core::Error::NotFound(id)) => {
                 app_rpc::RpcError::new("not_found", id.clone())
+                    .with_details(serde_json::json!({ "id": id }))
             }
             Error::Core(app_core::Error::Validation(message)) => {
                 app_rpc::RpcError::new("validation", message.clone())
             }
-            Error::Core(other) => app_rpc::RpcError::new("command_failed", other.to_string()),
+            Error::Core(app_core::Error::Io(_) | app_core::Error::Json(_)) => {
+                app_rpc::RpcError::new("command_failed", error.to_string()).with_retryable(true)
+            }
         }
     }
 }
@@ -108,6 +116,18 @@ pub trait Host {
     fn delete_benchmark_artifacts(&self, _root: &Path, _artifact_dir: &Path) -> Result<()> {
         Ok(())
     }
+
+    /// Mirror a finished run's sessions into `target_home` and report the
+    /// sessions that were copied.
+    fn export_benchmark_sessions(
+        &self,
+        _artifact_dir: &Path,
+        _target_home: &Path,
+    ) -> Result<Vec<BenchmarkMirroredSession>> {
+        Err(Error::Runner(
+            "session export is unavailable in this host".to_string(),
+        ))
+    }
 }
 
 /// Resolve the DSH home the runner will copy credentials from, matching the
@@ -129,7 +149,7 @@ pub fn resolve_source_home(explicit: Option<&str>) -> PathBuf {
 pub fn app_metadata(host: &impl Host, _request: AppMetadataReq) -> Result<AppMetadata> {
     Ok(AppMetadata {
         app_version: host.app_version(),
-        schema_version: 2,
+        schema_version: 3,
         capabilities: vec![
             "config-files".to_string(),
             "model-events".to_string(),
@@ -137,46 +157,6 @@ pub fn app_metadata(host: &impl Host, _request: AppMetadataReq) -> Result<AppMet
             "benchmark".to_string(),
         ],
     })
-}
-
-pub fn workspace_list(host: &impl Host, _request: WorkspaceListReq) -> Result<Vec<Workspace>> {
-    Ok(host.db().list_workspaces()?)
-}
-
-pub fn entry_list(host: &impl Host, request: EntryListReq) -> Result<Vec<Entry>> {
-    if request.workspace_id.trim().is_empty() {
-        return Err(Error::Validation("workspaceId is required".to_string()));
-    }
-    Ok(host.db().list_entries(&request.workspace_id)?)
-}
-
-pub fn entry_get(host: &impl Host, request: EntryGetReq) -> Result<Entry> {
-    host.db()
-        .get_entry(&request.id)?
-        .ok_or_else(|| Error::Validation(format!("entry not found: {}", request.id)))
-}
-
-pub fn entry_upsert(host: &impl Host, request: EntryUpsertReq) -> Result<Entry> {
-    let input = validate_entry(request.entry)?;
-
-    if !host.db().workspace_exists(&input.workspace_id)? {
-        return Err(Error::Validation(format!(
-            "workspace not found: {}",
-            input.workspace_id
-        )));
-    }
-
-    let source = UpdateSource::Window {
-        label: host.client_id().to_string(),
-    };
-    Ok(host.db().upsert_entry(input, &source)?)
-}
-
-pub fn entry_delete(host: &impl Host, request: EntryDeleteReq) -> Result<()> {
-    let source = UpdateSource::Window {
-        label: host.client_id().to_string(),
-    };
-    Ok(host.db().delete_entry(&request.id, &source)?)
 }
 
 pub fn settings_get(host: &impl Host, _request: SettingsGetReq) -> Result<Settings> {
@@ -746,6 +726,160 @@ fn floor_char_boundary(text: &str, max_bytes: usize) -> &str {
     &text[..end]
 }
 
+/// Mirror a finished run's sessions into a DSH home. The target resolves from
+/// the request, then the saved benchmark `sourceHome`, then `$DSH_HOME` /
+/// `~/.dsh`. The host performs the actual copy (the Tauri host runs
+/// `tools/bench/mirror.ts` with its own Node).
+pub fn benchmark_export_session(
+    host: &impl Host,
+    request: BenchmarkExportSessionReq,
+) -> Result<BenchmarkExportSessionRes> {
+    let run = host
+        .db()
+        .get_benchmark_run(&request.run_id)?
+        .ok_or_else(|| Error::Validation(format!("benchmark run not found: {}", request.run_id)))?;
+    let settings = host.db().get_benchmark_settings()?;
+    let requested = trim_optional(request.target_home).or_else(|| settings.source_home.clone());
+    let target_home = match requested {
+        Some(value) => {
+            let path = PathBuf::from(&value);
+            if !path.is_absolute() {
+                return Err(Error::Validation(format!(
+                    "targetHome must be an absolute path: {value}"
+                )));
+            }
+            path
+        }
+        None => resolve_source_home(None),
+    };
+    let mirrored = host.export_benchmark_sessions(Path::new(&run.artifact_dir), &target_home)?;
+    Ok(BenchmarkExportSessionRes {
+        target_home: target_home.to_string_lossy().into_owned(),
+        mirrored,
+    })
+}
+
+/// Default and maximum page sizes for `benchmark_run_events`.
+const DEFAULT_EVENT_LINES: usize = 200;
+const MAX_EVENT_LINES: usize = 5_000;
+
+/// One page of the run's archived `events.ndjson`, oldest first. The file is
+/// the archive; this command exists so the UI can page past the 200-line tail
+/// `benchmark_run_get` returns.
+pub fn benchmark_run_events(
+    host: &impl Host,
+    request: BenchmarkRunEventsReq,
+) -> Result<BenchmarkRunEventsRes> {
+    let run = host
+        .db()
+        .get_benchmark_run(&request.run_id)?
+        .ok_or_else(|| Error::Validation(format!("benchmark run not found: {}", request.run_id)))?;
+    let events_path = Path::new(&run.artifact_dir).join("events.ndjson");
+    let lines: Vec<String> = std::fs::read_to_string(&events_path)
+        .map(|text| {
+            text.lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let total = lines.len() as u32;
+    let offset = (request.offset.unwrap_or(0) as usize).min(total as usize);
+    let limit = (request.limit.unwrap_or(DEFAULT_EVENT_LINES as u32) as usize)
+        .min(MAX_EVENT_LINES)
+        .max(1);
+    let end = offset.saturating_add(limit).min(lines.len());
+    Ok(BenchmarkRunEventsRes {
+        total,
+        lines: lines[offset..end].to_vec(),
+    })
+}
+
+/// Per-task aggregation across every finished run: pass rate, average elapsed
+/// time, and average token usage. Running runs are excluded.
+pub fn benchmark_performance(
+    host: &impl Host,
+    _request: BenchmarkPerformanceReq,
+) -> Result<BenchmarkPerformance> {
+    let runs: Vec<BenchmarkRun> = host
+        .db()
+        .list_benchmark_runs()?
+        .into_iter()
+        .filter(|run| run.status != "running")
+        .collect();
+
+    let mut per_task: BTreeMap<String, (u32, u32, f64, f64)> = BTreeMap::new();
+    for run in &runs {
+        for task in host.db().list_benchmark_tasks(&run.id)? {
+            let entry = per_task.entry(task.task_id).or_insert((0, 0, 0.0, 0.0));
+            entry.0 += 1;
+            if task.ok {
+                entry.1 += 1;
+            }
+            entry.2 += task.elapsed_ms as f64;
+            entry.3 += task.total_tokens as f64;
+        }
+    }
+
+    let tasks = per_task
+        .into_iter()
+        .map(|(task_id, (count, passed, elapsed_sum, token_sum))| {
+            let count = count as f64;
+            BenchmarkTaskPerformance {
+                task_id,
+                runs: count as u32,
+                passed,
+                pass_rate: passed as f64 / count,
+                avg_elapsed_ms: elapsed_sum / count,
+                avg_total_tokens: token_sum / count,
+            }
+        })
+        .collect();
+
+    Ok(BenchmarkPerformance {
+        finished_runs: runs.len() as u32,
+        tasks,
+    })
+}
+
+/// Report the configured plugin source trees and what was found in them. This
+/// is what the settings-page source directories are for: the plugin
+/// diagnostics page consumes them.
+pub fn plugin_diagnostics(
+    host: &impl Host,
+    _request: PluginDiagnosticsReq,
+) -> Result<PluginDiagnostics> {
+    let settings = host.db().get_settings()?;
+    let plugins = [
+        ("dsh-ops", settings.dsh_ops_source_dir.as_deref()),
+        (
+            "dsh-live-compact",
+            settings.dsh_live_compact_source_dir.as_deref(),
+        ),
+    ];
+    let mut items = Vec::new();
+    for (id, source_dir) in plugins {
+        let source_dir = source_dir.map(str::to_string);
+        let configured = source_dir.is_some();
+        let (directory_exists, has_package_json) = match source_dir.as_deref() {
+            Some(value) => {
+                let path = Path::new(value);
+                (path.is_dir(), path.join("package.json").is_file())
+            }
+            None => (false, false),
+        };
+        items.push(PluginStatus {
+            id: id.to_string(),
+            name: id.to_string(),
+            source_dir,
+            configured,
+            directory_exists,
+            has_package_json,
+        });
+    }
+    Ok(PluginDiagnostics { plugins: items })
+}
+
 pub fn test_preset_list(host: &impl Host, _request: TestPresetListReq) -> Result<Vec<TestPreset>> {
     Ok(host.db().list_test_presets()?)
 }
@@ -967,34 +1101,6 @@ fn validate_test_preset(input: TestPresetInput) -> Result<TestPresetInput> {
     })
 }
 
-fn validate_entry(input: EntryInput) -> Result<EntryInput> {
-    let title = input.title.trim().to_string();
-    if title.is_empty() {
-        return Err(Error::Validation("title is required".to_string()));
-    }
-    if title.chars().count() > 200 {
-        return Err(Error::Validation(
-            "title must be <= 200 characters".to_string(),
-        ));
-    }
-
-    let body = input.body;
-    if body.len() > 1_048_576 {
-        return Err(Error::Validation("body must be <= 1 MiB".to_string()));
-    }
-    if input.workspace_id.trim().is_empty() {
-        return Err(Error::Validation("workspaceId is required".to_string()));
-    }
-
-    Ok(EntryInput {
-        id: input.id,
-        workspace_id: input.workspace_id,
-        title,
-        body,
-        sort_priority: input.sort_priority,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1034,10 +1140,12 @@ mod tests {
         );
         assert_eq!(missing.state, CheckState::Missing);
     }
+
     struct FakeHost {
         db: QueryManager,
         root: PathBuf,
         deleted: std::sync::Mutex<Vec<PathBuf>>,
+        exported: std::sync::Mutex<Vec<(PathBuf, PathBuf)>>,
     }
 
     impl FakeHost {
@@ -1051,6 +1159,7 @@ mod tests {
                 db,
                 root,
                 deleted: std::sync::Mutex::new(Vec::new()),
+                exported: std::sync::Mutex::new(Vec::new()),
             }
         }
     }
@@ -1080,6 +1189,27 @@ mod tests {
                 .expect("deleted lock")
                 .push(dir.to_path_buf());
             Ok(())
+        }
+        fn export_benchmark_sessions(
+            &self,
+            artifact_dir: &Path,
+            target_home: &Path,
+        ) -> Result<Vec<BenchmarkMirroredSession>> {
+            self.exported
+                .lock()
+                .expect("exported lock")
+                .push((artifact_dir.to_path_buf(), target_home.to_path_buf()));
+            Ok(vec![BenchmarkMirroredSession {
+                task_id: "csv-sum".to_string(),
+                session_id: "session-1".to_string(),
+                slug: "slug".to_string(),
+                workspace: artifact_dir.join("workspaces").join("csv-sum").to_string_lossy().into_owned(),
+                workspace_id: "workspace-1".to_string(),
+                title: "bench-csv-sum".to_string(),
+                new_workspace: true,
+                session_copied: true,
+                cache_copied: false,
+            }])
         }
     }
 
@@ -1434,5 +1564,210 @@ mod tests {
         #[cfg(all(unix, not(target_os = "macos")))]
         assert_eq!(program, "xdg-open");
         assert_eq!(args, vec!["C:/tmp/dsh-benchmark".to_string()]);
+    }
+
+    #[test]
+    fn export_session_resolves_the_target_home_and_reports_host_result() {
+        let host = FakeHost::new("export");
+        let artifact = host.root.join("run-export");
+        std::fs::create_dir_all(&artifact).expect("artifact dir");
+        host.db
+            .create_benchmark_run(
+                "run-export",
+                &host.root,
+                &artifact,
+                None,
+                None,
+                &["csv-sum".to_string()],
+            )
+            .expect("create run");
+
+        assert!(
+            benchmark_export_session(
+                &host,
+                BenchmarkExportSessionReq {
+                    run_id: "missing".to_string(),
+                    target_home: None,
+                },
+            )
+            .is_err(),
+            "an unknown run must be rejected"
+        );
+        assert!(
+            benchmark_export_session(
+                &host,
+                BenchmarkExportSessionReq {
+                    run_id: "run-export".to_string(),
+                    target_home: Some("relative/.dsh".to_string()),
+                },
+            )
+            .is_err(),
+            "a relative target home must be rejected"
+        );
+
+        let saved_home = host.root.join("saved-home");
+        host.db
+            .set_benchmark_settings(BenchmarkSettings {
+                source_home: Some(saved_home.to_string_lossy().into_owned()),
+                ..BenchmarkSettings::default()
+            })
+            .expect("settings");
+
+        let result = benchmark_export_session(
+            &host,
+            BenchmarkExportSessionReq {
+                run_id: "run-export".to_string(),
+                target_home: None,
+            },
+        )
+        .expect("export");
+        assert_eq!(
+            result.target_home,
+            saved_home.to_string_lossy().to_string()
+        );
+        assert_eq!(result.mirrored.len(), 1);
+        assert_eq!(result.mirrored[0].task_id, "csv-sum");
+
+        let exported = host.exported.lock().expect("lock");
+        assert_eq!(exported.len(), 1);
+        assert_eq!(exported[0].0, artifact);
+        assert_eq!(exported[0].1, saved_home);
+    }
+
+    #[test]
+    fn run_events_pages_the_archived_events_file() {
+        let host = FakeHost::new("events");
+        let artifact = host.root.join("run-events");
+        std::fs::create_dir_all(&artifact).expect("artifact dir");
+        let mut lines = String::new();
+        for index in 0..250 {
+            lines.push_str(&format!("{{\"seq\":{},\"kind\":\"tick\"}}\n", index));
+        }
+        std::fs::write(artifact.join("events.ndjson"), lines).expect("events");
+        host.db
+            .create_benchmark_run(
+                "run-events",
+                &host.root,
+                &artifact,
+                None,
+                None,
+                &["csv-sum".to_string()],
+            )
+            .expect("create run");
+
+        let first = benchmark_run_events(
+            &host,
+            BenchmarkRunEventsReq {
+                run_id: "run-events".to_string(),
+                offset: None,
+                limit: None,
+            },
+        )
+        .expect("page");
+        assert_eq!(first.total, 250);
+        assert_eq!(first.lines.len(), 200);
+
+        let tail = benchmark_run_events(
+            &host,
+            BenchmarkRunEventsReq {
+                run_id: "run-events".to_string(),
+                offset: Some(200),
+                limit: Some(100),
+            },
+        )
+        .expect("page");
+        assert_eq!(tail.lines.len(), 50);
+        assert!(tail.lines[0].contains("\"seq\":200"));
+
+        let capped = benchmark_run_events(
+            &host,
+            BenchmarkRunEventsReq {
+                run_id: "run-events".to_string(),
+                offset: Some(0),
+                limit: Some(10_000),
+            },
+        )
+        .expect("page");
+        assert_eq!(capped.lines.len(), 250);
+    }
+
+    #[test]
+    fn performance_aggregates_finished_runs_only() {
+        let host = FakeHost::new("perf");
+        for (run_id, ok, elapsed_ms, total_tokens) in [
+            ("run-a", true, 1_000i32, 500i32),
+            ("run-b", false, 3_000, 1_500),
+        ] {
+            let dir = host.root.join(run_id);
+            std::fs::create_dir_all(&dir).expect("run dir");
+            host.db
+                .create_benchmark_run(
+                    run_id,
+                    &host.root,
+                    &dir,
+                    None,
+                    None,
+                    &["csv-sum".to_string()],
+                )
+                .expect("create run");
+            std::fs::write(
+                dir.join("summary.json"),
+                format!(
+                    "{{\"ok\":{ok},\"passed\":{},\"failed\":{},\"tasks\":[{{\"taskId\":\"csv-sum\",\"title\":\"T\",\"elapsedMs\":{elapsed_ms},\"completed\":true,\"ok\":{ok},\"session\":{{\"totalTokens\":{total_tokens}}},\"verify\":{{\"passed\":{ok},\"checks\":[]}}}}]}}",
+                    if ok { 1 } else { 0 },
+                    if ok { 0 } else { 1 },
+                ),
+            )
+            .expect("summary");
+            host.db
+                .finish_benchmark_run(run_id, &dir)
+                .expect("finish");
+        }
+
+        let performance = benchmark_performance(&host, BenchmarkPerformanceReq {}).expect("perf");
+        assert_eq!(performance.finished_runs, 2);
+        assert_eq!(performance.tasks.len(), 1);
+        let task = &performance.tasks[0];
+        assert_eq!(task.task_id, "csv-sum");
+        assert_eq!(task.runs, 2);
+        assert_eq!(task.passed, 1);
+        assert!((task.pass_rate - 0.5).abs() < 1e-9);
+        assert!((task.avg_elapsed_ms - 2_000.0).abs() < 1e-9);
+        assert!((task.avg_total_tokens - 1_000.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn plugin_diagnostics_reports_source_directory_state() {
+        let host = FakeHost::new("plugins");
+        let source = host.root.join("dsh-ops-src");
+        std::fs::create_dir_all(&source).expect("source dir");
+        std::fs::write(source.join("package.json"), "{}").expect("manifest");
+        host.db
+            .set_settings(
+                Settings {
+                    theme: "system".to_string(),
+                    dsh_ops_source_dir: Some(source.to_string_lossy().into_owned()),
+                    dsh_live_compact_source_dir: None,
+                },
+                &UpdateSource::Window {
+                    label: "main".to_string(),
+                },
+            )
+            .expect("settings");
+
+        let diagnostics = plugin_diagnostics(&host, PluginDiagnosticsReq {}).expect("diagnostics");
+        assert_eq!(diagnostics.plugins.len(), 2);
+
+        let ops = &diagnostics.plugins[0];
+        assert_eq!(ops.id, "dsh-ops");
+        assert!(ops.configured);
+        assert!(ops.directory_exists);
+        assert!(ops.has_package_json);
+
+        let compact = &diagnostics.plugins[1];
+        assert_eq!(compact.id, "dsh-live-compact");
+        assert!(!compact.configured);
+        assert!(!compact.directory_exists);
+        assert!(!compact.has_package_json);
     }
 }

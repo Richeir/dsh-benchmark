@@ -5,11 +5,13 @@
 //! (`docs/BENCHMARK_APP_INTEGRATION.md` §7). It has no Tauri dependency: the
 //! host passes callbacks for events and exit and does its own database work.
 //!
-//! Cancellation model on Windows: a GUI-spawned Node child cannot receive a
+//! Cancellation model: on Windows a GUI-spawned Node child cannot receive a
 //! real SIGTERM, so the whole tree is attached to a Job Object and terminated
-//! as a unit; the runner's own SIGINT/SIGTERM cleanup still covers direct CLI
-//! use. Cleanup after a supervisor kill: Job termination → runner exit →
-//! `stop.ts` fallback → isolated-home credential files removed.
+//! as a unit; other platforms put the child in its own process group and
+//! signal the group (SIGTERM, then SIGKILL after a grace period). The
+//! runner's own SIGINT/SIGTERM cleanup still covers direct CLI use. Cleanup
+//! after a supervisor kill: tree termination → runner exit → `stop.ts`
+//! fallback → isolated-home credential files removed.
 
 mod job;
 pub mod preflight;
@@ -21,10 +23,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How often the watch loop polls the child and the event file.
 const POLL: Duration = Duration::from_millis(200);
+/// Grace period after a cancel signal before forcing the tree down.
+const CANCEL_ESCALATE_AFTER: Duration = Duration::from_secs(10);
 /// Files the runner keeps in the isolated home only for the run; removed after.
 pub const SECRET_FILES: [&str; 2] = [".credentials.yaml", ".anonymous-user-id"];
 
@@ -83,6 +87,8 @@ struct Job {
     handle: job::Handle,
     cancel: AtomicBool,
     terminated: AtomicBool,
+    /// Set once escalation (SIGKILL on unix) has been sent.
+    killed: AtomicBool,
     home: PathBuf,
     /// Directory `stop.ts` reads for `meta.json` (the runner writes it).
     spike_dir: PathBuf,
@@ -185,9 +191,10 @@ impl Supervisor {
         &self.repo_root
     }
 
-    /// Whether this host can supervise runs at all (Job Objects are Windows).
+    /// Whether this host can supervise runs. Windows uses Job Objects; other
+    /// platforms use a dedicated process group for tree cancellation.
     pub fn available() -> bool {
-        cfg!(windows)
+        true
     }
 
     pub fn running_count(&self) -> usize {
@@ -207,9 +214,6 @@ impl Supervisor {
         on_event: EventCallback,
         on_exit: ExitCallback,
     ) -> Result<u32> {
-        if !Self::available() {
-            return Err(Error::Unsupported("the runner supervisor needs Windows"));
-        }
         std::fs::create_dir_all(&spec.artifact_dir).map_err(|error| {
             Error::Launch(format!("create {}: {error}", spec.artifact_dir.display()))
         })?;
@@ -233,6 +237,13 @@ impl Supervisor {
             .stdin(Stdio::null())
             .stdout(Stdio::from(stdout))
             .stderr(Stdio::from(stderr));
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // The child leads its own process group so cancellation can signal
+            // the whole tree; Job Objects are the Windows equivalent.
+            command.process_group(0);
+        }
         let child = command.spawn().map_err(|error| {
             Error::Launch(format!("spawn {}: {error}", spec.runner_script.display()))
         })?;
@@ -244,6 +255,7 @@ impl Supervisor {
             handle,
             cancel: AtomicBool::new(false),
             terminated: AtomicBool::new(false),
+            killed: AtomicBool::new(false),
             home: spec.home.clone(),
             spike_dir: spec.artifact_dir.join("spike"),
         });
@@ -323,6 +335,7 @@ fn watch(
     on_exit: ExitCallback,
 ) {
     let mut offset = 0_u64;
+    let mut cancel_started_at: Option<Instant> = None;
     let code = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status.code(),
@@ -330,8 +343,18 @@ fn watch(
                 drain(events_path, &mut offset, &on_event, run_id);
                 if job.cancel.load(Ordering::SeqCst) && !job.terminated.load(Ordering::SeqCst) {
                     job.terminated.store(true, Ordering::SeqCst);
+                    cancel_started_at = Some(Instant::now());
                     if let Err(error) = job::terminate(job.handle) {
                         log::warn!("terminate job for {run_id} pid {}: {error}", job.pid);
+                    }
+                } else if let Some(started_at) = cancel_started_at
+                    && started_at.elapsed() > CANCEL_ESCALATE_AFTER
+                    && !job.killed.load(Ordering::SeqCst)
+                {
+                    // The tree ignored the graceful signal; force it down.
+                    job.killed.store(true, Ordering::SeqCst);
+                    if let Err(error) = job::escalate(job.handle) {
+                        log::warn!("escalate job for {run_id} pid {}: {error}", job.pid);
                     }
                 }
                 std::thread::sleep(POLL);
