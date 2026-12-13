@@ -1,0 +1,125 @@
+use app_core::{ModelPayload, QueryManager};
+use std::sync::mpsc;
+use std::time::Duration;
+use tauri::{Emitter, Manager};
+
+mod bench;
+mod rpc;
+
+pub fn run() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let app_dir = app
+                .path()
+                .app_data_dir()
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            std::fs::create_dir_all(&app_dir)?;
+
+            let config_root = app_core::default_config_root()
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            std::fs::create_dir_all(&config_root)?;
+
+            let (events_tx, events_rx) = mpsc::channel::<ModelPayload>();
+            let database = QueryManager::new(config_root.clone(), events_tx);
+            database.bootstrap()?;
+            database
+                .fail_stale_benchmark_runs("application restarted while a benchmark was running")?;
+            log::info!("config root at {}", config_root.display());
+
+            app.manage(database.clone());
+            app.manage(rpc::ConfigRoot(config_root));
+
+            app.manage(rpc::build_router());
+
+            let benchmark_root = app_dir.join("bench/runs");
+            std::fs::create_dir_all(&benchmark_root)?;
+            app.manage(bench::BenchmarkRoot(benchmark_root));
+            let supervisor = bench_runner::Supervisor::from_env()
+                .map(Some)
+                .unwrap_or_else(|error| {
+                    log::warn!("benchmark supervisor unavailable: {error}");
+                    None
+                });
+            app.manage(bench::Supervised::new(supervisor, app.handle().clone()));
+
+            // Local model writes are forwarded immediately, in batches, so the
+            // window that made the write gets a fast echo and other windows stay
+            // in sync.
+            let emitter_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                while let Ok(first) = events_rx.recv() {
+                    let mut batch = vec![first];
+                    while let Ok(next) = events_rx.try_recv() {
+                        batch.push(next);
+                        if batch.len() >= 200 {
+                            break;
+                        }
+                    }
+
+                    if let Err(error) = emitter_handle.emit("model_writes", &batch) {
+                        log::error!("failed to emit model_writes: {error}");
+                    }
+                }
+            });
+
+            // Changes made by another process are discovered through the
+            // outbox. Window-originated rows are skipped because the fast path
+            // above already delivered them.
+            let poller_database = database.clone();
+            let poller_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let mut cursor = match poller_database.latest_change_id() {
+                    Ok(cursor) => cursor,
+                    Err(error) => {
+                        log::error!("failed to read model change cursor: {error}");
+                        return;
+                    }
+                };
+
+                loop {
+                    match poller_database.poll_changes(cursor, 200) {
+                        Ok((batch, next_cursor)) => {
+                            cursor = next_cursor;
+                            if !batch.is_empty() {
+                                if let Err(error) = poller_handle.emit("model_writes", &batch) {
+                                    log::error!("failed to emit polled model_writes: {error}");
+                                }
+                            }
+                        }
+                        Err(error) => log::warn!("model change poll failed: {error}"),
+                    }
+
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            });
+
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && bench::note_close_requested(
+                    window.app_handle().state::<bench::Supervised>().inner(),
+                    window,
+                )
+            {
+                api.prevent_close();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![rpc::rpc])
+        .build(tauri::generate_context!())
+        .expect("error while building the application");
+
+    app.run(|app_handle, event| {
+        // Closing the last window emits ExitRequested after CloseRequested is
+        // allowed; menu/OS quits reach it directly. Cancel first, then let the
+        // supervisor's exit callback call `app.exit(0)`.
+        if let tauri::RunEvent::ExitRequested { api, .. } = event
+            && bench::note_exit_requested(app_handle.state::<bench::Supervised>().inner())
+        {
+            api.prevent_exit();
+        }
+    });
+}

@@ -1,0 +1,22 @@
+[package]
+name = "bench-runner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+log = { workspace = true }
+serde_json = { workspace = true }
+
+
+[dev-dependencies]
+bench-runner = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+] }

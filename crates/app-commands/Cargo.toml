@@ -1,0 +1,18 @@
+[package]
+name = "app-commands"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+app-core = { workspace = true }
+app-rpc = { workspace = true }
+app-rpc-schema = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+uuid = { workspace = true }

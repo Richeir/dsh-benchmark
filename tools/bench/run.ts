@@ -1,0 +1,495 @@
+#!/usr/bin/env node
+/**
+ * Run the benchmark corpus through the installed DeepSeek Harness desktop app.
+ *
+ * Flow: materialize one workspace per task, seed a throwaway DSH_HOME with the
+ * desktop's model credentials/profile, launch the app, click "new session" in
+ * each workspace, send the task prompt, wait for the persisted `turn/end`, then
+ * judge the workspace with `bench/src/verify.ts`.
+ *
+ *   node tools/bench/run.ts --tasks csv-sum --timeout 300
+ *   npm run bench:desktop -- --preset "OPS (PTC)"
+ */
+import { spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+import { setTimeout as delay } from "node:timers/promises";
+
+import { fingerprintFiles } from "../../bench/src/hash.ts";
+import { generate } from "../../bench/src/fixtures/index.ts";
+import { isRecord } from "../../bench/src/guards.ts";
+import { loadTasks, selectTasks } from "../../bench/src/tasks.ts";
+import type { Fixture, Task, VerifyResult } from "../../bench/src/types.ts";
+import { verifyWorkspace } from "../../bench/src/verify.ts";
+import { materializeFixture } from "../../bench/src/workspace.ts";
+import type { CdpVersion } from "../spikes/types.ts";
+import { launchDesktop, stopDesktop, openWorkspaceSession, readSeat, sendPrompt, selectPreset } from "./desktop.ts";
+import { autoApprove, clickStop, readUiEvidence } from "./desktop.ts";
+import type { DesktopUi } from "./desktop.ts";
+import { createIsolatedHome, removeProfileModules, removeRunScratch, removeSecrets } from "./home.ts";
+import type { WorkspaceSeed } from "./home.ts";
+import { emptyMetrics, readMetrics, waitForSession, waitForTurnEnd, writeTranscript } from "./session.ts";
+import type { PermissionPromptRecord, SweepSummary, TaskRunResult, UiEvidence } from "./types.ts";
+
+import { createEventWriter, mergeTranscripts, writeControlFile } from "./protocol.ts";
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+interface PreparedTask {
+  readonly task: Task;
+  readonly fixture: Fixture<Record<string, unknown>>;
+  readonly fixtureSha256: string;
+  readonly workspace: WorkspaceSeed;
+}
+
+function emptyUi(): UiEvidence {
+  return {
+    seatBefore: null,
+    seatAfter: null,
+    modelLabel: null,
+    answerTail: "",
+    bodyTail: "",
+    permissionPrompts: [],
+  };
+}
+
+function hashShort(file: string): string | null {
+  try {
+    return createHash("sha256").update(fs.readFileSync(file)).digest("hex").slice(0, 16);
+  } catch {
+    return null;
+  }
+}
+
+function readDshPid(metaPath: string): number | null {
+  try {
+    const meta: unknown = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+    if (isRecord(meta) && typeof meta.pid === "number") return meta.pid;
+  } catch {
+    // The control file is diagnostic; a missing pid is not fatal here.
+  }
+  return null;
+}
+
+function readAppIdentity(home: string, version: CdpVersion): SweepSummary["app"] {
+  let manifest: {
+    version?: string;
+    dshBuildCommit?: string;
+    dshDesktopUpdateChannel?: string;
+  } = {};
+  const asar = spawnSync(
+    process.execPath,
+    [path.join(repoRoot, "tools/spikes/asar.ts"), "cat", "package.json"],
+    { cwd: repoRoot, encoding: "utf8", timeout: 60_000 },
+  );
+  if (asar.status === 0 && asar.stdout) {
+    try {
+      manifest = JSON.parse(asar.stdout) as typeof manifest;
+    } catch {
+      // The app identity is evidence, not a reason to fail a benchmark.
+    }
+  }
+  return {
+    appVersion: manifest.version ?? null,
+    dshBuildCommit: manifest.dshBuildCommit ?? null,
+    updateChannel: manifest.dshDesktopUpdateChannel ?? null,
+    electronBrowser: version.Browser ?? null,
+    userAgent: version["User-Agent"] ?? null,
+    profilePatchSha256: hashShort(path.join(home, "profiles/desktop/cordis.patch.yml")),
+    profileCordisSha256: hashShort(path.join(home, "profiles/desktop/cordis.yml")),
+  };
+}
+
+function errorResult(
+  prepared: PreparedTask,
+  startedAt: string,
+  elapsedMs: number,
+  error: string,
+): TaskRunResult {
+  return {
+    taskId: prepared.task.id,
+    title: prepared.task.title,
+    prompt: prepared.task.prompt,
+    workspace: prepared.workspace.path,
+    workspaceTitle: prepared.workspace.title,
+    fixtureSha256: prepared.fixtureSha256,
+    transcriptPath: "",
+    startedAt,
+    finishedAt: new Date().toISOString(),
+    elapsedMs,
+    completed: false,
+    timedOut: false,
+    cancelled: false,
+    workspaceCwdMatches: false,
+    session: emptyMetrics(),
+    ui: emptyUi(),
+    verify: { passed: false, checks: [] },
+    ok: false,
+    error,
+  };
+}
+
+function printTask(result: TaskRunResult): void {
+  const verdict = result.cancelled ? "CANCEL" : result.ok ? "PASS" : "FAIL";
+  const seconds = (result.elapsedMs / 1_000).toFixed(1);
+  const tokens = result.session.totalTokens;
+  const reason = result.cancelled
+    ? "cancelled"
+    : result.timedOut
+      ? "timeout"
+      : result.session.turnReason ?? (result.error ? "error" : "unknown");
+  console.log(
+    `${verdict.padEnd(6)} ${result.taskId.padEnd(20)} ${seconds.padStart(7)}s ${String(tokens).padStart(8)} tok  ${reason}`,
+  );
+}
+
+async function main(argv: readonly string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...argv],
+    allowPositionals: true,
+    options: {
+      tasks: { type: "string" },
+      name: { type: "string" },
+      "run-id": { type: "string" },
+      root: { type: "string" },
+      events: { type: "string" },
+      transcript: { type: "string" },
+      port: { type: "string" },
+      preset: { type: "string" },
+      timeout: { type: "string" },
+      "source-home": { type: "string" },
+      exe: { type: "string" },
+      focus: { type: "boolean", default: false },
+      minimize: { type: "boolean", default: true },
+      "no-minimize": { type: "boolean", default: false },
+      json: { type: "boolean", default: false },
+      "no-stop": { type: "boolean", default: false },
+      "keep-credentials": { type: "boolean", default: false },
+      help: { type: "boolean", default: false },
+    },
+  });
+  if (values.help || positionals.length > 0) {
+    console.log(`Usage: node tools/bench/run.ts [options]
+
+  --tasks <ids>          Comma-separated task ids (default: the whole corpus)
+  --name <sweep>         Artifact directory name (default: timestamped)
+  --run-id <id>          Alias for --name; the App passes this
+  --root <dir>           Artifact root (default: target/bench-desktop)
+  --events <file>        NDJSON event file (default: <sweep>/events.ndjson)
+  --transcript <file>    Merged per-task transcripts written here when set
+  --port <n>             CDP port (default: 9240)
+  --preset <label>       Select an agent preset before each task (e.g. "OPS (PTC)")
+  --timeout <sec>        Per-task deadline override
+  --source-home <dir>    DSH_HOME carrying the desktop model credentials (default: $DSH_HOME or ~/.dsh)
+  --exe <path>           Desktop executable override
+  --focus                Bring the launched window to the foreground (off by default)
+  --no-minimize          Keep the launched window restored instead of minimizing it
+  --no-stop              Leave the desktop running (and the profile node_modules link) for inspection
+  --keep-credentials     Keep the copied .credentials.yaml in the run home
+  --json                 Print the sweep summary as JSON
+`);
+    return values.help ? 0 : 2;
+  }
+
+  const taskIds = values.tasks === undefined
+    ? []
+    : values.tasks.split(",").map((id) => id.trim()).filter(Boolean);
+  const tasks = selectTasks(loadTasks(), taskIds);
+  const name = (values["run-id"] ?? values.name ?? `bench-desktop-${new Date().toISOString().replace(/[:.]/g, "-")}`)
+    .replace(/[^A-Za-z0-9._-]/g, "-");
+  const rootDir = path.resolve(values.root ?? path.join(repoRoot, "target", "bench-desktop"));
+  const sweepDir = path.join(rootDir, name);
+  if (fs.existsSync(sweepDir)) throw new Error(`artifact directory already exists: ${sweepDir}`);
+  const eventsPath = path.resolve(values.events ?? path.join(sweepDir, "events.ndjson"));
+  const sourceHome = path.resolve(values["source-home"] ?? process.env.DSH_HOME ?? path.join(os.homedir(), ".dsh"));
+  const port = values.port === undefined ? 9240 : Number(values.port);
+  if (!Number.isInteger(port) || port <= 0 || port > 65_535) throw new Error(`invalid --port: ${values.port}`);
+  const timeoutOverride = values.timeout === undefined ? null : Number(values.timeout) * 1_000;
+  if (timeoutOverride !== null && (!Number.isFinite(timeoutOverride) || timeoutOverride <= 0)) {
+    throw new Error(`invalid --timeout: ${values.timeout}`);
+  }
+
+  fs.mkdirSync(sweepDir, { recursive: true });
+  fs.mkdirSync(path.dirname(eventsPath), { recursive: true });
+  fs.writeFileSync(eventsPath, "");
+
+  let cancelled = false;
+  let cancelReason: string | null = null;
+  const emit = createEventWriter(eventsPath, name);
+  const abort = new AbortController();
+  const requestCancel = (signalName: string): void => {
+    if (abort.signal.aborted) return;
+    cancelled = true;
+    cancelReason = signalName;
+    emit("cancel_requested", { signal: signalName });
+    abort.abort();
+  };
+  process.once("SIGINT", () => requestCancel("SIGINT"));
+  process.once("SIGTERM", () => requestCancel("SIGTERM"));
+
+  const prepared: PreparedTask[] = tasks.map((task) => {
+    const fixture = generate(task.fixture.generator, task.fixture.params);
+    const workspaceDir = path.join(sweepDir, "workspaces", task.id);
+    materializeFixture(workspaceDir, fixture);
+    return {
+      task,
+      fixture,
+      fixtureSha256: fingerprintFiles(fixture.files),
+      workspace: {
+        id: randomUUID(),
+        path: path.resolve(workspaceDir),
+        title: `bench-${task.id}`,
+      },
+    };
+  });
+
+  const isolated = createIsolatedHome({
+    sweepDir,
+    sourceHome,
+    workspaces: prepared.map((entry) => entry.workspace),
+  });
+  const userData = path.join(sweepDir, "userdata");
+  const runName = "desktop";
+  const startedAt = new Date().toISOString();
+  const controlPath = path.join(sweepDir, "control.json");
+  const spikeMeta = path.join(sweepDir, "spike", runName, "meta.json");
+  const writeControl = (extra: Record<string, unknown> = {}): void => {
+    writeControlFile(controlPath, {
+      runId: name,
+      runHome: isolated.home,
+      userData,
+      cdpPort: port,
+      eventsPath,
+      spikeMeta,
+      ...extra,
+    });
+  };
+  writeControl();
+  emit("run_start", { taskIds: prepared.map((entry) => entry.task.id) });
+
+  let ui: DesktopUi | null = null;
+  let launched = false;
+  let desktopStopped = true;
+  const results: TaskRunResult[] = [];
+  let summaryError: string | undefined;
+
+  try {
+    ui = await launchDesktop({
+      repoRoot,
+      sweepDir,
+      runName,
+      port,
+      home: isolated.home,
+      userData,
+      exe: values.exe,
+      focus: values.focus,
+      minimize: values["no-minimize"] ? false : values.minimize,
+    });
+    launched = true;
+    writeControl({ dshPid: readDshPid(spikeMeta) });
+    await ui.wait(
+      `(() => [...document.querySelectorAll("button,[role=button]")].some((element) => /在[“"]bench-|new session in/i.test(element.getAttribute("aria-label") || "")))()`,
+      90_000,
+      "workspace sidebar",
+    );
+
+    for (const entry of prepared) {
+      if (abort.signal.aborted) break;
+      const taskStartedAt = Date.now();
+      const startedAtIso = new Date(taskStartedAt).toISOString();
+      emit("task_start", { taskId: entry.task.id, workspace: entry.workspace.path });
+      try {
+        await openWorkspaceSession(ui, entry.workspace.title);
+        if (abort.signal.aborted) throw new Error("cancelled");
+        const seatBefore = await readSeat(ui);
+        if (values.preset) await selectPreset(ui, values.preset);
+        const sessionFile = await waitForSession(isolated.home, entry.workspace.path, taskStartedAt - 5_000, 30_000);
+        emit("session_created", {
+          taskId: entry.task.id,
+          sessionId: path.basename(path.dirname(sessionFile.path)),
+          cwd: path.basename(path.dirname(path.dirname(sessionFile.path))),
+        });
+        const permissionPrompts: PermissionPromptRecord[] = [];
+        await sendPrompt(ui, entry.task.prompt);
+        emit("prompt_sent", { taskId: entry.task.id });
+        const timeoutMs = timeoutOverride ?? entry.task.timeoutMs;
+        const completion = await waitForTurnEnd(
+          sessionFile.path,
+          timeoutMs,
+          async () => {
+            const prompt = await autoApprove(ui as DesktopUi);
+            if (prompt) permissionPrompts.push(prompt);
+          },
+          abort.signal,
+        );
+        if (completion.aborted) {
+          await clickStop(ui);
+          await delay(2_000);
+        } else if (completion.timedOut) {
+          await clickStop(ui);
+          await delay(2_000);
+        } else {
+          await delay(300);
+        }
+        const metrics = readMetrics(sessionFile);
+        const resultDir = path.join(sweepDir, "tasks", entry.task.id);
+        fs.mkdirSync(resultDir, { recursive: true });
+        const transcriptPath = path.join(resultDir, "transcript.json");
+        writeTranscript(sessionFile.path, entry.task.id, transcriptPath);
+        const workspaceCwdMatches = metrics.cwd !== null && (process.platform === "win32"
+          ? path.resolve(metrics.cwd).toLowerCase() === path.resolve(entry.workspace.path).toLowerCase()
+          : path.resolve(metrics.cwd) === path.resolve(entry.workspace.path));
+        const cwdError = workspaceCwdMatches
+          ? undefined
+          : `session cwd ${String(metrics.cwd)} does not match ${entry.workspace.path}`;
+        const uiEvidence = await readUiEvidence(ui, seatBefore, permissionPrompts);
+        const verify: VerifyResult = await verifyWorkspace(entry.workspace.path, entry.task.verify, entry.fixture.exports);
+        const finishedAt = Date.now();
+        const cancelledTask = completion.aborted;
+        const ok = completion.completed && verify.passed && workspaceCwdMatches && !cancelledTask &&
+          (metrics.turnReason === null || metrics.turnReason === "completed");
+        const taskError = cancelledTask
+          ? `cancelled${cancelReason === null ? "" : ` by ${cancelReason}`}`
+          : cwdError;
+        const result: TaskRunResult = {
+          taskId: entry.task.id,
+          title: entry.task.title,
+          prompt: entry.task.prompt,
+          workspace: entry.workspace.path,
+          workspaceTitle: entry.workspace.title,
+          fixtureSha256: entry.fixtureSha256,
+          transcriptPath,
+          startedAt: startedAtIso,
+          finishedAt: new Date(finishedAt).toISOString(),
+          elapsedMs: finishedAt - taskStartedAt,
+          completed: completion.completed,
+          timedOut: completion.timedOut,
+          cancelled: cancelledTask,
+          workspaceCwdMatches,
+          session: metrics,
+          ui: uiEvidence,
+          verify,
+          ok,
+          ...(taskError === undefined ? {} : { error: taskError }),
+        };
+        results.push(result);
+        fs.writeFileSync(path.join(resultDir, "result.json"), JSON.stringify(result, null, 2));
+        emit("turn_end", {
+          taskId: entry.task.id,
+          completed: completion.completed,
+          timedOut: completion.timedOut,
+          aborted: completion.aborted,
+          reason: metrics.turnReason,
+        });
+        emit("verify", { taskId: entry.task.id, passed: verify.passed });
+        emit("task_end", {
+          taskId: entry.task.id,
+          ok: result.ok,
+          cancelled: result.cancelled,
+          tokens: metrics.totalTokens,
+        });
+        printTask(result);
+        if (cancelledTask || abort.signal.aborted) break;
+      } catch (error) {
+        const result = errorResult(
+          entry,
+          startedAtIso,
+          Date.now() - taskStartedAt,
+          error instanceof Error ? error.message : String(error),
+        );
+        results.push(result);
+        const resultDir = path.join(sweepDir, "tasks", entry.task.id);
+        fs.mkdirSync(resultDir, { recursive: true });
+        fs.writeFileSync(path.join(resultDir, "result.json"), JSON.stringify(result, null, 2));
+        emit("task_error", { taskId: entry.task.id, error: result.error });
+        emit("task_end", { taskId: entry.task.id, ok: false, cancelled: false, tokens: 0 });
+        printTask(result);
+        if (abort.signal.aborted) break;
+      }
+    }
+  } catch (error) {
+    summaryError = error instanceof Error ? error.message : String(error);
+    emit("error", { message: summaryError });
+  } finally {
+    ui?.close();
+    const desktopMeta = path.join(sweepDir, "spike", runName, "meta.json");
+    if (!values["no-stop"] && (launched || fs.existsSync(desktopMeta))) {
+      const stopped = stopDesktop({ repoRoot, sweepDir, runName });
+      desktopStopped = stopped.clean;
+      if (!stopped.clean) console.error(`desktop stop was not clean:\n${stopped.output}`);
+    }
+    if (!values["keep-credentials"]) removeSecrets(isolated.home);
+    if (!values["no-stop"] && desktopStopped) {
+      removeProfileModules(isolated.home);
+      removeRunScratch(isolated.home);
+      fs.rmSync(userData, { recursive: true, force: true });
+    }
+  }
+
+  if (values.transcript !== undefined) {
+    mergeTranscripts(name, results, path.resolve(values.transcript));
+  }
+
+  const failed = results.filter((result) => !result.ok).length;
+  const summary: SweepSummary = {
+    name,
+    startedAt,
+    finishedAt: new Date().toISOString(),
+    sourceHome,
+    runHome: isolated.home,
+    artifacts: sweepDir,
+    app: ui === null
+      ? {
+          appVersion: null,
+          dshBuildCommit: null,
+          updateChannel: null,
+          electronBrowser: null,
+          userAgent: null,
+          profilePatchSha256: hashShort(isolated.profilePatchPath),
+          profileCordisSha256: hashShort(isolated.profileCordisPath),
+        }
+      : readAppIdentity(isolated.home, ui.version),
+    tasks: results,
+    passed: results.length - failed,
+    failed,
+    cancelled,
+    ok: results.length > 0 && failed === 0 && summaryError === undefined && !cancelled,
+    ...(summaryError === undefined ? {} : { error: summaryError }),
+  };
+  fs.writeFileSync(path.join(sweepDir, "summary.json"), JSON.stringify(summary, null, 2));
+  emit("run_end", {
+    ok: summary.ok,
+    passed: summary.passed,
+    failed: summary.failed,
+    cancelled,
+    error: summaryError ?? null,
+  });
+
+  if (values.json) {
+    console.log(JSON.stringify(summary, null, 2));
+  } else {
+    const model = results.find((result) => result.session.model !== null)?.session.model ?? null;
+    const preset = results.find((result) => result.session.agentPreset !== null)?.session.agentPreset ?? null;
+    console.log("");
+    console.log(`model: ${model ?? "(unknown)"}${preset === null ? "" : `  preset: ${preset}`}`);
+    console.log(`${summary.passed}/${summary.tasks.length} passed${cancelled ? " (cancelled)" : ""}`);
+    console.log(`artifacts: ${sweepDir}`);
+    if (summaryError !== undefined) console.error(`sweep error: ${summaryError}`);
+  }
+
+  return summary.ok ? 0 : 1;
+}
+
+main(process.argv.slice(2)).then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (error: unknown) => {
+    console.error(`bench desktop: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  },
+);
