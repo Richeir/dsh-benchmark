@@ -7,7 +7,14 @@ interface SettingsPageProps {
 }
 
 type SourceField = "dshInstallDir" | "dshOpsSourceDir" | "dshLiveCompactSourceDir";
-type PickField = SourceField | "artifactRoot";
+type BenchDirField = "sourceHome" | "artifactRoot";
+type PickField = SourceField | BenchDirField;
+type SettingsTab = "general" | "benchmark";
+
+const PRESET_OPTIONS = [
+  { value: "OPS (PTC)", label: "OPS (PTC)" },
+  { value: "PTC 模式", label: "PTC 模式" },
+] as const;
 
 interface SourceSelection {
   field: SourceField;
@@ -66,9 +73,15 @@ interface PickResult {
 }
 
 export function SettingsPage({ platform }: SettingsPageProps) {
+  const benchmarkEnabled = platform.capabilities.benchmark;
+  const [activeTab, setActiveTab] = useState<SettingsTab>("general");
   const [info, setInfo] = useState<DatabaseInfo | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [benchSettings, setBenchSettings] = useState<BenchmarkSettings | null>(null);
+  const [benchDraft, setBenchDraft] = useState<BenchmarkSettings>(DEFAULT_BENCH_SETTINGS);
+  const [benchTimeoutSeconds, setBenchTimeoutSeconds] = useState("");
+  const [savingBench, setSavingBench] = useState(false);
+  const [benchMessage, setBenchMessage] = useState<string | null>(null);
+  const [benchError, setBenchError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const [openMessage, setOpenMessage] = useState<string | null>(null);
@@ -100,7 +113,11 @@ export function SettingsPage({ platform }: SettingsPageProps) {
     platform
       .rpc<BenchmarkSettings>("benchmark_settings_get")
       .then((result) => {
-        if (active) setBenchSettings(result);
+        if (!active) return;
+        setBenchDraft(result);
+        setBenchTimeoutSeconds(
+          result.defaultTimeoutMs === null ? "" : String(Math.round(result.defaultTimeoutMs / 1000)),
+        );
       })
       .catch((cause) => {
         if (active && !(cause instanceof RpcError && cause.code === "unsupported")) {
@@ -189,81 +206,93 @@ export function SettingsPage({ platform }: SettingsPageProps) {
     }
   }
 
-  async function pickArtifactRoot() {
-    if (picking) return;
+  async function pickBenchDir(field: BenchDirField, title: string) {
+    if (picking !== null) return;
 
-    setPicking("artifactRoot");
-    setPickResult(null);
+    setPicking(field);
+    setBenchMessage(null);
+    setBenchError(null);
 
     try {
-      const picked = await platform.rpc<string | null>("pick_directory", {
-        title: "选择 Benchmark 产物根目录",
-      });
-      if (!picked) {
-        setPickResult({ field: "artifactRoot", text: "已取消选择", error: false });
-        return;
+      const picked = await platform.rpc<string | null>("pick_directory", { title });
+      if (picked) {
+        updateBenchDraft({ [field]: picked });
       }
-
-      const next: BenchmarkSettings = {
-        ...(benchSettings ?? DEFAULT_BENCH_SETTINGS),
-        artifactRoot: picked,
-      };
-      const saved = await platform.rpc<BenchmarkSettings>("benchmark_settings_set", {
-        settings: next,
-      });
-      setBenchSettings(saved);
-      setPickResult({ field: "artifactRoot", text: "已保存", error: false });
     } catch (cause) {
-      setPickResult({
-        field: "artifactRoot",
-        text: `选择失败：${String(cause)}`,
-        error: true,
-      });
+      setBenchError(`选择目录失败：${cause instanceof Error ? cause.message : String(cause)}`);
     } finally {
       setPicking(null);
     }
   }
 
-  async function clearArtifactRoot() {
-    if (picking) return;
+  function updateBenchDraft(patch: Partial<BenchmarkSettings>) {
+    setBenchDraft((current) => ({ ...current, ...patch }));
+    setBenchMessage(null);
+    setBenchError(null);
+  }
 
-    setPicking("artifactRoot");
-    setPickResult(null);
-
+  async function saveBenchSettings() {
+    const timeoutNumber = benchTimeoutSeconds.trim() === ""
+      ? null
+      : Number(benchTimeoutSeconds);
+    if (timeoutNumber !== null && (!Number.isFinite(timeoutNumber) || timeoutNumber <= 0)) {
+      setBenchError("默认超时必须是正数秒");
+      return;
+    }
+    setSavingBench(true);
+    setBenchMessage(null);
+    setBenchError(null);
     try {
-      const next: BenchmarkSettings = {
-        ...(benchSettings ?? DEFAULT_BENCH_SETTINGS),
-        artifactRoot: null,
-      };
       const saved = await platform.rpc<BenchmarkSettings>("benchmark_settings_set", {
-        settings: next,
+        settings: {
+          ...benchDraft,
+          defaultTimeoutMs: timeoutNumber === null ? null : Math.round(timeoutNumber * 1000),
+        },
       });
-      setBenchSettings(saved);
-      setPickResult({ field: "artifactRoot", text: "已清除，恢复默认目录", error: false });
+      setBenchDraft(saved);
+      setBenchTimeoutSeconds(
+        saved.defaultTimeoutMs === null ? "" : String(Math.round(saved.defaultTimeoutMs / 1000)),
+      );
+      setBenchMessage("已保存；新发起的运行会使用这些默认值");
     } catch (cause) {
-      setPickResult({
-        field: "artifactRoot",
-        text: `清除失败：${String(cause)}`,
-        error: true,
-      });
+      setBenchError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setPicking(null);
+      setSavingBench(false);
     }
   }
 
   const installDirValue = settings?.dshInstallDir ?? null;
   const installDirBusy = picking === "dshInstallDir";
   const installDirResult = pickResult?.field === "dshInstallDir" ? pickResult : null;
-  const artifactRootValue = benchSettings?.artifactRoot ?? null;
-  const artifactRootBusy = picking === "artifactRoot";
-  const artifactRootResult = pickResult?.field === "artifactRoot" ? pickResult : null;
 
   return (
     <div className="settings-page settings-compact-page">
-      <header className="settings-header">
-        <h2>设置</h2>
-        <p>管理 DeepSeek Harness 安装目录、插件源码目录与本地配置存储。</p>
+      <header className="bench-header">
+        <div className="settings-header">
+          <h2>设置</h2>
+          <p>管理 DeepSeek Harness 安装目录、插件源码目录、测试设置与本地存储。</p>
+        </div>
+
+        <nav className="bench-tabs" aria-label="设置视图">
+          <button
+            type="button"
+            className={activeTab === "general" ? "bench-tab is-active" : "bench-tab"}
+            onClick={() => setActiveTab("general")}
+          >
+            基础设置
+          </button>
+          <button
+            type="button"
+            className={activeTab === "benchmark" ? "bench-tab is-active" : "bench-tab"}
+            onClick={() => setActiveTab("benchmark")}
+          >
+            测试设置
+          </button>
+        </nav>
       </header>
+
+      {activeTab === "general" ? (
+        <>
 
       <section className="settings-card" aria-label="DeepSeek Harness 安装目录">
         <div className="settings-list">
@@ -368,51 +397,6 @@ export function SettingsPage({ platform }: SettingsPageProps) {
           <div className="settings-item">
             <div className="settings-item-main">
               <div className="settings-item-head">
-                <span className="settings-item-title">Benchmark 产物目录</span>
-                <span className="settings-item-desc">
-                  存放性能测试的工作区、日志与结果摘要；留空则使用默认 app data/bench/runs
-                </span>
-                {artifactRootResult ? (
-                  <span className={artifactRootResult.error ? "save-status is-error" : "save-status"}>
-                    {artifactRootResult.text}
-                  </span>
-                ) : null}
-              </div>
-              <div className="settings-item-value">
-                {artifactRootValue ? (
-                  <code className="settings-path" title={artifactRootValue}>
-                    {artifactRootValue}
-                  </code>
-                ) : (
-                  <span className="settings-muted">未设置（使用默认 app data/bench/runs）</span>
-                )}
-              </div>
-            </div>
-            <div className="settings-item-actions">
-              {artifactRootValue ? (
-                <button
-                  type="button"
-                  className="ghost-button settings-action-btn"
-                  onClick={() => void clearArtifactRoot()}
-                  disabled={picking !== null}
-                >
-                  清除
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="ghost-button settings-action-btn"
-                onClick={() => void pickArtifactRoot()}
-                disabled={picking !== null}
-              >
-                {artifactRootBusy ? "选择中…" : artifactRootValue ? "更换目录" : "选择目录"}
-              </button>
-            </div>
-          </div>
-
-          <div className="settings-item">
-            <div className="settings-item-main">
-              <div className="settings-item-head">
                 <span className="settings-item-title">配置存储</span>
                 <span className="settings-item-desc">本地 JSON 配置目录</span>
                 {openMessage ? (
@@ -444,6 +428,195 @@ export function SettingsPage({ platform }: SettingsPageProps) {
           </div>
         </div>
       </section>
+        </>
+      ) : null}
+
+      {activeTab === "benchmark" ? (
+        benchmarkEnabled ? (
+          <div className="check-card bench-card bench-settings-card">
+            <header className="check-card-header">
+              <div>
+                <h3>默认运行配置</h3>
+                <p className="check-card-subtitle">持久化到配置文件；新发起的运行会使用这些默认值</p>
+              </div>
+            </header>
+
+            <form
+              className="bench-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveBenchSettings();
+              }}
+            >
+              <div className="bench-field-row">
+                <div className="bench-field">
+                  <span className="bench-label">默认 DSH_HOME（留空 = ~/.dsh）</span>
+                  <div className="bench-input-group">
+                    <input
+                      type="text"
+                      placeholder="C:\\Users\\you\\.dsh"
+                      value={benchDraft.sourceHome ?? ""}
+                      onChange={(event) =>
+                        updateBenchDraft({
+                          sourceHome: event.target.value === "" ? null : event.target.value,
+                        })
+                      }
+                    />
+                    {benchDraft.sourceHome ? (
+                      <button
+                        type="button"
+                        className="ghost-button"
+                        onClick={() => updateBenchDraft({ sourceHome: null })}
+                        disabled={picking !== null}
+                      >
+                        清除
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="ghost-button"
+                      onClick={() => void pickBenchDir("sourceHome", "选择默认 DSH_HOME 目录")}
+                      disabled={picking !== null}
+                    >
+                      {picking === "sourceHome" ? "选择中…" : "选择目录"}
+                    </button>
+                  </div>
+                </div>
+
+                <label className="bench-field">
+                  <span className="bench-label">默认 Agent 预设</span>
+                  <select
+                    value={benchDraft.defaultPreset ?? ""}
+                    onChange={(event) =>
+                      updateBenchDraft({
+                        defaultPreset: event.target.value === "" ? null : event.target.value,
+                      })
+                    }
+                  >
+                    <option value="">未设置</option>
+                    {PRESET_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                    {benchDraft.defaultPreset !== null &&
+                    !PRESET_OPTIONS.some((option) => option.value === benchDraft.defaultPreset) ? (
+                      <option value={benchDraft.defaultPreset}>{benchDraft.defaultPreset}</option>
+                    ) : null}
+                  </select>
+                </label>
+              </div>
+
+              <div className="bench-field-row">
+                <label className="bench-field">
+                  <span className="bench-label">默认单任务超时（秒，留空用任务默认）</span>
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="例如 300"
+                    value={benchTimeoutSeconds}
+                    onChange={(event) => setBenchTimeoutSeconds(event.target.value)}
+                  />
+                </label>
+
+                <label className="bench-field">
+                  <span className="bench-label">保留运行记录（0 = 不清理）</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="1000"
+                    value={benchDraft.retainRuns}
+                    onChange={(event) =>
+                      updateBenchDraft({
+                        retainRuns: Math.max(0, Math.min(1000, Number(event.target.value) || 0)),
+                      })
+                    }
+                  />
+                </label>
+              </div>
+
+              <div className="settings-section-head">
+                <h3>高级路径</h3>
+                <span>留空则使用默认路径或由启动器自动解析</span>
+              </div>
+              <div className="bench-form">
+                <label className="bench-field">
+                  <span className="bench-label">DSH 可执行文件（留空由启动器解析）</span>
+                  <input
+                    type="text"
+                    value={benchDraft.dshExe ?? ""}
+                    onChange={(event) =>
+                      updateBenchDraft({
+                        dshExe: event.target.value === "" ? null : event.target.value,
+                      })
+                    }
+                  />
+                </label>
+                <label className="bench-field">
+                  <span className="bench-label">Runner 脚本（留空使用 tools/bench/run.ts）</span>
+                  <input
+                    type="text"
+                    value={benchDraft.runnerPath ?? ""}
+                    onChange={(event) =>
+                      updateBenchDraft({
+                        runnerPath: event.target.value === "" ? null : event.target.value,
+                      })
+                    }
+                  />
+                </label>
+                <div className="bench-field">
+                  <span className="bench-label">产物根目录（留空使用 app data/bench/runs）</span>
+                  <div className="bench-input-group">
+                    <input
+                      type="text"
+                      value={benchDraft.artifactRoot ?? ""}
+                      onChange={(event) =>
+                        updateBenchDraft({
+                          artifactRoot: event.target.value === "" ? null : event.target.value,
+                        })
+                      }
+                    />
+                    {benchDraft.artifactRoot ? (
+                      <button
+                        type="button"
+                        className="ghost-button"
+                        onClick={() => updateBenchDraft({ artifactRoot: null })}
+                        disabled={picking !== null}
+                      >
+                        清除
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="ghost-button"
+                      onClick={() => void pickBenchDir("artifactRoot", "选择 Benchmark 产物根目录")}
+                      disabled={picking !== null}
+                    >
+                      {picking === "artifactRoot" ? "选择中…" : "选择目录"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {benchError ? <p className="bench-error">{benchError}</p> : null}
+              {benchMessage ? <p className="save-status">{benchMessage}</p> : null}
+
+              <div className="bench-inline-actions">
+                <button type="submit" className="primary-button" disabled={savingBench}>
+                  {savingBench ? "保存中…" : "保存设置"}
+                </button>
+              </div>
+            </form>
+          </div>
+        ) : (
+          <div className="check-card bench-card bench-settings-card">
+            <h3>默认运行配置</h3>
+            <p className="bench-empty">
+              浏览器预览不支持读写性能测试默认配置；请使用 Tauri 桌面宿主（<code>npm run tauri:dev</code>）。
+            </p>
+          </div>
+        )
+      ) : null}
     </div>
   );
 }

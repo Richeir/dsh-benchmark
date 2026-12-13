@@ -18,18 +18,6 @@ const PRESET_OPTIONS = [
   { value: "", label: "默认（当前 seat）" },
 ] as const;
 
-const EMPTY_BENCH_SETTINGS: BenchmarkSettings = {
-  sourceHome: null,
-  dshExe: null,
-  runnerPath: null,
-  artifactRoot: null,
-  defaultPreset: null,
-  defaultTimeoutMs: null,
-  retainRuns: 10,
-};
-
-type BenchTab = "launch" | "settings";
-
 const COST_DISMISS_STORAGE_KEY = "dsh-benchmark:cost-confirm-dismiss-until";
 const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -54,7 +42,6 @@ function dismissCostConfirmForOneWeek(): void {
 
 export function BenchmarksPage({ platform, onRunStarted }: BenchmarksPageProps) {
   const enabled = platform.capabilities.benchmark;
-  const [activeTab, setActiveTab] = useState<BenchTab>("launch");
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [catalog, setCatalog] = useState<BenchmarkTaskCatalogItem[]>([]);
@@ -68,11 +55,6 @@ export function BenchmarksPage({ platform, onRunStarted }: BenchmarksPageProps) 
   const [starting, setStarting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const [settingsDraft, setSettingsDraft] = useState<BenchmarkSettings>(EMPTY_BENCH_SETTINGS);
-  const [settingsTimeoutSeconds, setSettingsTimeoutSeconds] = useState("");
-  const [savingSettings, setSavingSettings] = useState(false);
-  const [settingsMessage, setSettingsMessage] = useState<string | null>(null);
-  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [inspect, setInspect] = useState<BenchmarkProfileInspect | null>(null);
   const [inspecting, setInspecting] = useState(false);
   const [inspectError, setInspectError] = useState<string | null>(null);
@@ -88,12 +70,8 @@ export function BenchmarksPage({ platform, onRunStarted }: BenchmarksPageProps) 
         if (!active) return;
         setCatalog(items);
         setTasks(items.map((item) => item.id));
-        setSettingsDraft(saved);
         setPreset(saved.defaultPreset ?? "OPS (PTC)");
         setTimeoutSeconds(
-          saved.defaultTimeoutMs === null ? "" : String(Math.round(saved.defaultTimeoutMs / 1000)),
-        );
-        setSettingsTimeoutSeconds(
           saved.defaultTimeoutMs === null ? "" : String(Math.round(saved.defaultTimeoutMs / 1000)),
         );
         setSourceHome(saved.sourceHome ?? "");
@@ -170,47 +148,6 @@ export function BenchmarksPage({ platform, onRunStarted }: BenchmarksPageProps) 
     void executeStartRun();
   }
 
-  function updateSettingsDraft(patch: Partial<BenchmarkSettings>) {
-    setSettingsDraft((current) => ({ ...current, ...patch }));
-    setSettingsMessage(null);
-    setSettingsError(null);
-  }
-
-  async function saveSettings() {
-    const timeoutNumber = settingsTimeoutSeconds.trim() === ""
-      ? null
-      : Number(settingsTimeoutSeconds);
-    if (timeoutNumber !== null && (!Number.isFinite(timeoutNumber) || timeoutNumber <= 0)) {
-      setSettingsError("默认超时必须是正数秒");
-      return;
-    }
-    setSavingSettings(true);
-    setSettingsMessage(null);
-    setSettingsError(null);
-    try {
-      const saved = await platform.rpc<BenchmarkSettings>("benchmark_settings_set", {
-        settings: {
-          ...settingsDraft,
-          defaultTimeoutMs: timeoutNumber === null ? null : Math.round(timeoutNumber * 1000),
-        },
-      });
-      setSettingsDraft(saved);
-      setPreset(saved.defaultPreset ?? "OPS (PTC)");
-      setTimeoutSeconds(
-        saved.defaultTimeoutMs === null ? "" : String(Math.round(saved.defaultTimeoutMs / 1000)),
-      );
-      setSettingsTimeoutSeconds(
-        saved.defaultTimeoutMs === null ? "" : String(Math.round(saved.defaultTimeoutMs / 1000)),
-      );
-      setSourceHome(saved.sourceHome ?? "");
-      setSettingsMessage("已保存；新发起的运行会使用这些默认值");
-    } catch (error) {
-      setSettingsError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSavingSettings(false);
-    }
-  }
-
   async function inspectProfile() {
     setInspecting(true);
     setInspectError(null);
@@ -247,37 +184,19 @@ export function BenchmarksPage({ platform, onRunStarted }: BenchmarksPageProps) 
       <header className="bench-header">
         <div className="settings-header">
           <h2>性能测试</h2>
-          <p>选择确定性评测任务、配置参数并发起隔离基准运行。</p>
+          <p>选择确定性评测任务、配置参数并发起隔离基准运行（默认值可在「设置 → 测试设置」中修改）。</p>
         </div>
-
-        <nav className="bench-tabs" aria-label="性能测试工作区视图">
-          <button
-            type="button"
-            className={activeTab === "launch" ? "bench-tab is-active" : "bench-tab"}
-            onClick={() => setActiveTab("launch")}
-          >
-            发起运行
-          </button>
-          <button
-            type="button"
-            className={activeTab === "settings" ? "bench-tab is-active" : "bench-tab"}
-            onClick={() => setActiveTab("settings")}
-          >
-            默认配置
-          </button>
-        </nav>
       </header>
 
       {loadError ? <p className="bench-error">{loadError}</p> : null}
 
-      {activeTab === "launch" ? (
-        <form
-          className="bench-launch-grid"
-          onSubmit={(event) => {
-            event.preventDefault();
-            requestStartRun();
-          }}
-        >
+      <form
+        className="bench-launch-grid"
+        onSubmit={(event) => {
+          event.preventDefault();
+          requestStartRun();
+        }}
+      >
           <section className="check-card bench-card" aria-label="选择评测任务">
             <header className="check-card-header">
               <div>
@@ -423,145 +342,7 @@ export function BenchmarksPage({ platform, onRunStarted }: BenchmarksPageProps) 
               </button>
             </div>
           </section>
-        </form>
-      ) : null}
-
-      {activeTab === "settings" ? (
-        <div className="check-card bench-card bench-settings-card">
-          <header className="check-card-header">
-            <div>
-              <h3>默认运行配置</h3>
-              <p className="check-card-subtitle">持久化到配置文件；新发起的运行会使用这些默认值</p>
-            </div>
-          </header>
-
-          <form
-            className="bench-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void saveSettings();
-            }}
-          >
-            <div className="bench-field-row">
-              <label className="bench-field">
-                <span className="bench-label">默认 DSH_HOME（留空 = ~/.dsh）</span>
-                <input
-                  type="text"
-                  placeholder="C:\\Users\\you\\.dsh"
-                  value={settingsDraft.sourceHome ?? ""}
-                  onChange={(event) =>
-                    updateSettingsDraft({
-                      sourceHome: event.target.value === "" ? null : event.target.value,
-                    })
-                  }
-                />
-              </label>
-
-              <label className="bench-field">
-                <span className="bench-label">默认 Agent 预设</span>
-                <select
-                  value={settingsDraft.defaultPreset ?? ""}
-                  onChange={(event) =>
-                    updateSettingsDraft({
-                      defaultPreset: event.target.value === "" ? null : event.target.value,
-                    })
-                  }
-                >
-                  <option value="">未设置</option>
-                  {PRESET_OPTIONS.filter((option) => option.value !== "").map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                  {settingsDraft.defaultPreset !== null &&
-                  !PRESET_OPTIONS.some((option) => option.value === settingsDraft.defaultPreset) ? (
-                    <option value={settingsDraft.defaultPreset}>{settingsDraft.defaultPreset}</option>
-                  ) : null}
-                </select>
-              </label>
-            </div>
-
-            <div className="bench-field-row">
-              <label className="bench-field">
-                <span className="bench-label">默认单任务超时（秒，留空用任务默认）</span>
-                <input
-                  type="number"
-                  min="1"
-                  placeholder="例如 300"
-                  value={settingsTimeoutSeconds}
-                  onChange={(event) => setSettingsTimeoutSeconds(event.target.value)}
-                />
-              </label>
-
-              <label className="bench-field">
-                <span className="bench-label">保留运行记录（0 = 不清理）</span>
-                <input
-                  type="number"
-                  min="0"
-                  max="1000"
-                  value={settingsDraft.retainRuns}
-                  onChange={(event) =>
-                    updateSettingsDraft({
-                      retainRuns: Math.max(0, Math.min(1000, Number(event.target.value) || 0)),
-                    })
-                  }
-                />
-              </label>
-            </div>
-
-            <details className="bench-paths">
-              <summary>高级路径</summary>
-              <div className="bench-form">
-                <label className="bench-field">
-                  <span className="bench-label">DSH 可执行文件（留空由启动器解析）</span>
-                  <input
-                    type="text"
-                    value={settingsDraft.dshExe ?? ""}
-                    onChange={(event) =>
-                      updateSettingsDraft({
-                        dshExe: event.target.value === "" ? null : event.target.value,
-                      })
-                    }
-                  />
-                </label>
-                <label className="bench-field">
-                  <span className="bench-label">Runner 脚本（留空使用 tools/bench/run.ts）</span>
-                  <input
-                    type="text"
-                    value={settingsDraft.runnerPath ?? ""}
-                    onChange={(event) =>
-                      updateSettingsDraft({
-                        runnerPath: event.target.value === "" ? null : event.target.value,
-                      })
-                    }
-                  />
-                </label>
-                <label className="bench-field">
-                  <span className="bench-label">产物根目录（留空使用 app data/bench/runs）</span>
-                  <input
-                    type="text"
-                    value={settingsDraft.artifactRoot ?? ""}
-                    onChange={(event) =>
-                      updateSettingsDraft({
-                        artifactRoot: event.target.value === "" ? null : event.target.value,
-                      })
-                    }
-                  />
-                </label>
-              </div>
-            </details>
-
-            {settingsError ? <p className="bench-error">{settingsError}</p> : null}
-            {settingsMessage ? <p className="save-status">{settingsMessage}</p> : null}
-
-            <div className="bench-inline-actions">
-              <button type="submit" className="primary-button" disabled={savingSettings}>
-                {savingSettings ? "保存中…" : "保存设置"}
-              </button>
-            </div>
-          </form>
-        </div>
-      ) : null}
+      </form>
 
       {confirmingCost ? (
         <div
