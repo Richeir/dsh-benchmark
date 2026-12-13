@@ -50,6 +50,29 @@ export interface AppIdentity {
   readonly profileCordisSha256: string | null;
 }
 
+/** One attempt of a repeated task; the task-level result aggregates these. */
+export interface AttemptResult {
+  readonly attempt: number;
+  readonly startedAt: string;
+  readonly finishedAt: string;
+  readonly elapsedMs: number;
+  readonly completed: boolean;
+  readonly timedOut: boolean;
+  readonly cancelled: boolean;
+  readonly workspaceCwdMatches: boolean;
+  readonly session: SessionMetrics;
+  readonly ui: UiEvidence;
+  readonly verify: VerifyResult;
+  readonly ok: boolean;
+  readonly transcriptPath: string;
+  readonly error?: string;
+}
+
+/**
+ * Task-level result. Aggregate fields describe the last attempt; `ok` is
+ * strict (every planned attempt must run and pass), while `passedCount` and
+ * `passRate` expose the pass@N fraction across `repeat` attempts.
+ */
 export interface TaskRunResult {
   readonly taskId: string;
   readonly title: string;
@@ -58,6 +81,10 @@ export interface TaskRunResult {
   readonly workspaceTitle: string;
   readonly fixtureSha256: string;
   readonly transcriptPath: string;
+  readonly repeat: number;
+  readonly attempts: readonly AttemptResult[];
+  readonly passedCount: number;
+  readonly passRate: number;
   readonly startedAt: string;
   readonly finishedAt: string;
   readonly elapsedMs: number;

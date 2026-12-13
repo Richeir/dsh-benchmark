@@ -16,5 +16,5 @@
     "verbatimModuleSyntax": true,
     "isolatedModules": true
   },
-  "include": [".", "../spikes"]
+  "include": [".", "../spikes", "../perf", "../e2e"]
 }

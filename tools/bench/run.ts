@@ -5,7 +5,10 @@
  * Flow: materialize one workspace per task, seed a throwaway DSH_HOME with the
  * desktop's model credentials/profile, launch the app, click "new session" in
  * each workspace, send the task prompt, wait for the persisted `turn/end`, then
- * judge the workspace with `bench/src/verify.ts`.
+ * judge the workspace with `bench/src/verify.ts`. A task whose `repeat` is
+ * above 1 runs that many independent attempts; the task-level verdict is
+ * strict (every attempt must pass) while `passRate` exposes the pass@N
+ * fraction.
  *
  *   node tools/bench/run.ts --tasks csv-sum --timeout 300
  *   npm run bench:desktop -- --preset "OPS (PTC)"
@@ -15,7 +18,6 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { setTimeout as delay } from "node:timers/promises";
@@ -34,19 +36,26 @@ import type { DesktopUi } from "./desktop.ts";
 import { createIsolatedHome, removeProfileModules, removeRunScratch, removeSecrets } from "./home.ts";
 import type { WorkspaceSeed } from "./home.ts";
 import { emptyMetrics, readMetrics, waitForSession, waitForTurnEnd, writeTranscript } from "./session.ts";
-import type { PermissionPromptRecord, SweepSummary, TaskRunResult, UiEvidence } from "./types.ts";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import type {
+  AttemptResult,
+  PermissionPromptRecord,
+  SweepSummary,
+  TaskRunResult,
+  UiEvidence,
+} from "./types.ts";
 
 import { createEventWriter, mergeTranscripts, writeControlFile } from "./protocol.ts";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-interface PreparedTask {
+export interface PreparedTask {
   readonly task: Task;
   readonly fixture: Fixture<Record<string, unknown>>;
   readonly fixtureSha256: string;
   readonly workspace: WorkspaceSeed;
 }
 
-function emptyUi(): UiEvidence {
+export function emptyUi(): UiEvidence {
   return {
     seatBefore: null,
     seatAfter: null,
@@ -104,12 +113,17 @@ function readAppIdentity(home: string, version: CdpVersion): SweepSummary["app"]
   };
 }
 
-function errorResult(
+/** The task-level verdict of a finished set of attempts. */
+export function aggregateTask(
   prepared: PreparedTask,
-  startedAt: string,
-  elapsedMs: number,
-  error: string,
+  attempts: readonly AttemptResult[],
+  taskResultDir: string,
 ): TaskRunResult {
+  const repeat = prepared.task.repeat;
+  const passedCount = attempts.filter((attempt) => attempt.ok).length;
+  const last = attempts[attempts.length - 1];
+  // The first failure explains the verdict; a single attempt is its own failure.
+  const failed = attempts.find((attempt) => !attempt.ok);
   return {
     taskId: prepared.task.id,
     title: prepared.task.title,
@@ -117,7 +131,36 @@ function errorResult(
     workspace: prepared.workspace.path,
     workspaceTitle: prepared.workspace.title,
     fixtureSha256: prepared.fixtureSha256,
-    transcriptPath: "",
+    transcriptPath: attempts.length === 0 ? "" : path.join(taskResultDir, "transcript.json"),
+    repeat,
+    attempts,
+    passedCount,
+    passRate: passedCount / repeat,
+    startedAt: last?.startedAt ?? new Date().toISOString(),
+    finishedAt: last?.finishedAt ?? new Date().toISOString(),
+    elapsedMs: attempts.reduce((sum, attempt) => sum + attempt.elapsedMs, 0),
+    completed: last?.completed ?? false,
+    timedOut: last?.timedOut ?? false,
+    cancelled: last?.cancelled ?? false,
+    workspaceCwdMatches: last?.workspaceCwdMatches ?? false,
+    session: last?.session ?? emptyMetrics(),
+    ui: last?.ui ?? emptyUi(),
+    verify: (failed ?? last)?.verify ?? { passed: false, checks: [] },
+    // Strict: every planned attempt must run and pass.
+    ok: attempts.length === repeat && passedCount === repeat,
+    ...(failed?.error === undefined ? {} : { error: failed.error }),
+  };
+}
+
+/** An attempt that threw before producing a result of its own. */
+function errorAttempt(
+  attempt: number,
+  startedAt: string,
+  elapsedMs: number,
+  error: string,
+): AttemptResult {
+  return {
+    attempt,
     startedAt,
     finishedAt: new Date().toISOString(),
     elapsedMs,
@@ -129,8 +172,23 @@ function errorResult(
     ui: emptyUi(),
     verify: { passed: false, checks: [] },
     ok: false,
+    transcriptPath: "",
     error,
   };
+}
+
+function printAttempt(result: AttemptResult, taskId: string): void {
+  const verdict = result.cancelled ? "CANCEL" : result.ok ? "PASS" : "FAIL";
+  const seconds = (result.elapsedMs / 1_000).toFixed(1);
+  const tokens = result.session.totalTokens;
+  const reason = result.cancelled
+    ? "cancelled"
+    : result.timedOut
+      ? "timeout"
+      : result.session.turnReason ?? (result.error ? "error" : "unknown");
+  console.log(
+    `${verdict.padEnd(6)} attempt ${String(result.attempt).padEnd(2)} ${taskId.padEnd(20)} ${seconds.padStart(7)}s ${String(tokens).padStart(8)} tok  ${reason}`,
+  );
 }
 
 function printTask(result: TaskRunResult): void {
@@ -142,8 +200,32 @@ function printTask(result: TaskRunResult): void {
     : result.timedOut
       ? "timeout"
       : result.session.turnReason ?? (result.error ? "error" : "unknown");
+  const repeats = result.repeat > 1 ? `  ${result.passedCount}/${result.repeat} passed` : "";
   console.log(
-    `${verdict.padEnd(6)} ${result.taskId.padEnd(20)} ${seconds.padStart(7)}s ${String(tokens).padStart(8)} tok  ${reason}`,
+    `${verdict.padEnd(6)} ${result.taskId.padEnd(20)} ${seconds.padStart(7)}s ${String(tokens).padStart(8)} tok${repeats}  ${reason}`,
+  );
+}
+
+/** Merge the per-attempt transcripts into the task-level preview file. */
+export function writeAggregateTranscript(result: TaskRunResult, taskResultDir: string): void {
+  const entries: unknown[] = [];
+  for (const attempt of result.attempts) {
+    if (attempt.transcriptPath === "" || !fs.existsSync(attempt.transcriptPath)) continue;
+    try {
+      const doc = JSON.parse(fs.readFileSync(attempt.transcriptPath, "utf8")) as { entries?: readonly unknown[] };
+      entries.push(...(doc.entries ?? []));
+    } catch {
+      // A torn transcript is a diagnostic, not a failure.
+    }
+  }
+  fs.mkdirSync(taskResultDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(taskResultDir, "transcript.json"),
+    JSON.stringify(
+      { taskId: result.taskId, sessionPath: result.session.path ?? "", entries },
+      null,
+      2,
+    ),
   );
 }
 
@@ -191,6 +273,9 @@ async function main(argv: readonly string[]): Promise<number> {
   --no-stop              Leave the desktop running (and the profile node_modules link) for inspection
   --keep-credentials     Keep the copied .credentials.yaml in the run home
   --json                 Print the sweep summary as JSON
+
+A task's "repeat" field (1-100) runs that many independent attempts; the
+task verdict is strict, and the summary reports the pass@N fraction.
 `);
     return values.help ? 0 : 2;
   }
@@ -297,48 +382,56 @@ async function main(argv: readonly string[]): Promise<number> {
       "workspace sidebar",
     );
 
-    for (const entry of prepared) {
-      if (abort.signal.aborted) break;
+    const desktop: DesktopUi = ui;
+
+    /** One attempt of one task: a fresh session, prompt, turn wait, and verify. */
+    async function runAttempt(entry: PreparedTask, attempt: number): Promise<AttemptResult> {
       const taskStartedAt = Date.now();
       const startedAtIso = new Date(taskStartedAt).toISOString();
-      emit("task_start", { taskId: entry.task.id, workspace: entry.workspace.path });
+      emit("attempt_start", { taskId: entry.task.id, attempt });
+      if (attempt > 1) {
+        // A repeat attempt starts from a fresh fixture state.
+        fs.rmSync(entry.workspace.path, { recursive: true, force: true });
+        materializeFixture(entry.workspace.path, entry.fixture);
+      }
+      const attemptDir = path.join(sweepDir, "tasks", entry.task.id, "attempts", String(attempt));
+      fs.mkdirSync(attemptDir, { recursive: true });
       try {
-        await openWorkspaceSession(ui, entry.workspace.title);
+        await openWorkspaceSession(desktop, entry.workspace.title);
         if (abort.signal.aborted) throw new Error("cancelled");
-        const seatBefore = await readSeat(ui);
-        if (values.preset) await selectPreset(ui, values.preset);
+        const seatBefore = await readSeat(desktop);
+        if (values.preset) await selectPreset(desktop, values.preset);
         const sessionFile = await waitForSession(isolated.home, entry.workspace.path, taskStartedAt - 5_000, 30_000);
         emit("session_created", {
           taskId: entry.task.id,
+          attempt,
           sessionId: path.basename(path.dirname(sessionFile.path)),
           cwd: path.basename(path.dirname(path.dirname(sessionFile.path))),
         });
         const permissionPrompts: PermissionPromptRecord[] = [];
-        await sendPrompt(ui, entry.task.prompt);
-        emit("prompt_sent", { taskId: entry.task.id });
+        await sendPrompt(desktop, entry.task.prompt);
+        emit("prompt_sent", { taskId: entry.task.id, attempt });
         const timeoutMs = timeoutOverride ?? entry.task.timeoutMs;
         const completion = await waitForTurnEnd(
           sessionFile.path,
           timeoutMs,
           async () => {
-            const prompt = await autoApprove(ui as DesktopUi);
+            const prompt = await autoApprove(desktop);
             if (prompt) permissionPrompts.push(prompt);
           },
           abort.signal,
         );
         if (completion.aborted) {
-          await clickStop(ui);
+          await clickStop(desktop);
           await delay(2_000);
         } else if (completion.timedOut) {
-          await clickStop(ui);
+          await clickStop(desktop);
           await delay(2_000);
         } else {
           await delay(300);
         }
         const metrics = readMetrics(sessionFile);
-        const resultDir = path.join(sweepDir, "tasks", entry.task.id);
-        fs.mkdirSync(resultDir, { recursive: true });
-        const transcriptPath = path.join(resultDir, "transcript.json");
+        const transcriptPath = path.join(attemptDir, "transcript.json");
         writeTranscript(sessionFile.path, entry.task.id, transcriptPath);
         const workspaceCwdMatches = metrics.cwd !== null && (process.platform === "win32"
           ? path.resolve(metrics.cwd).toLowerCase() === path.resolve(entry.workspace.path).toLowerCase()
@@ -346,7 +439,7 @@ async function main(argv: readonly string[]): Promise<number> {
         const cwdError = workspaceCwdMatches
           ? undefined
           : `session cwd ${String(metrics.cwd)} does not match ${entry.workspace.path}`;
-        const uiEvidence = await readUiEvidence(ui, seatBefore, permissionPrompts);
+        const uiEvidence = await readUiEvidence(desktop, seatBefore, permissionPrompts);
         const verify: VerifyResult = await verifyWorkspace(entry.workspace.path, entry.task.verify, entry.fixture.exports);
         const finishedAt = Date.now();
         const cancelledTask = completion.aborted;
@@ -355,14 +448,8 @@ async function main(argv: readonly string[]): Promise<number> {
         const taskError = cancelledTask
           ? `cancelled${cancelReason === null ? "" : ` by ${cancelReason}`}`
           : cwdError;
-        const result: TaskRunResult = {
-          taskId: entry.task.id,
-          title: entry.task.title,
-          prompt: entry.task.prompt,
-          workspace: entry.workspace.path,
-          workspaceTitle: entry.workspace.title,
-          fixtureSha256: entry.fixtureSha256,
-          transcriptPath,
+        const result: AttemptResult = {
+          attempt,
           startedAt: startedAtIso,
           finishedAt: new Date(finishedAt).toISOString(),
           elapsedMs: finishedAt - taskStartedAt,
@@ -374,42 +461,66 @@ async function main(argv: readonly string[]): Promise<number> {
           ui: uiEvidence,
           verify,
           ok,
+          transcriptPath,
           ...(taskError === undefined ? {} : { error: taskError }),
         };
-        results.push(result);
-        fs.writeFileSync(path.join(resultDir, "result.json"), JSON.stringify(result, null, 2));
+        fs.writeFileSync(path.join(attemptDir, "result.json"), JSON.stringify(result, null, 2));
         emit("turn_end", {
           taskId: entry.task.id,
+          attempt,
           completed: completion.completed,
           timedOut: completion.timedOut,
           aborted: completion.aborted,
           reason: metrics.turnReason,
         });
-        emit("verify", { taskId: entry.task.id, passed: verify.passed });
-        emit("task_end", {
+        emit("verify", { taskId: entry.task.id, attempt, passed: verify.passed });
+        return result;
+      } catch (error) {
+        const result = errorAttempt(attempt, startedAtIso, Date.now() - taskStartedAt,
+          error instanceof Error ? error.message : String(error));
+        fs.writeFileSync(path.join(attemptDir, "result.json"), JSON.stringify(result, null, 2));
+        emit("attempt_error", { taskId: entry.task.id, attempt, error: result.error });
+        return result;
+      }
+    }
+
+    for (const entry of prepared) {
+      if (abort.signal.aborted) break;
+      emit("task_start", {
+        taskId: entry.task.id,
+        workspace: entry.workspace.path,
+        repeat: entry.task.repeat,
+      });
+      const attempts: AttemptResult[] = [];
+      const taskResultDir = path.join(sweepDir, "tasks", entry.task.id);
+      for (let attempt = 1; attempt <= entry.task.repeat; attempt += 1) {
+        if (abort.signal.aborted) break;
+        const result = await runAttempt(entry, attempt);
+        attempts.push(result);
+        emit("attempt_end", {
           taskId: entry.task.id,
+          attempt,
           ok: result.ok,
           cancelled: result.cancelled,
-          tokens: metrics.totalTokens,
+          tokens: result.session.totalTokens,
         });
-        printTask(result);
-        if (cancelledTask || abort.signal.aborted) break;
-      } catch (error) {
-        const result = errorResult(
-          entry,
-          startedAtIso,
-          Date.now() - taskStartedAt,
-          error instanceof Error ? error.message : String(error),
-        );
-        results.push(result);
-        const resultDir = path.join(sweepDir, "tasks", entry.task.id);
-        fs.mkdirSync(resultDir, { recursive: true });
-        fs.writeFileSync(path.join(resultDir, "result.json"), JSON.stringify(result, null, 2));
-        emit("task_error", { taskId: entry.task.id, error: result.error });
-        emit("task_end", { taskId: entry.task.id, ok: false, cancelled: false, tokens: 0 });
-        printTask(result);
-        if (abort.signal.aborted) break;
+        printAttempt(result, entry.task.id);
+        if (result.cancelled) break;
       }
+      const aggregated = aggregateTask(entry, attempts, taskResultDir);
+      writeAggregateTranscript(aggregated, taskResultDir);
+      fs.writeFileSync(path.join(taskResultDir, "result.json"), JSON.stringify(aggregated, null, 2));
+      results.push(aggregated);
+      emit("task_end", {
+        taskId: entry.task.id,
+        ok: aggregated.ok,
+        cancelled: aggregated.cancelled,
+        passed: aggregated.passedCount,
+        attempts: attempts.length,
+        tokens: aggregated.session.totalTokens,
+      });
+      printTask(aggregated);
+      if (abort.signal.aborted) break;
     }
   } catch (error) {
     summaryError = error instanceof Error ? error.message : String(error);
@@ -484,12 +595,17 @@ async function main(argv: readonly string[]): Promise<number> {
   return summary.ok ? 0 : 1;
 }
 
-main(process.argv.slice(2)).then(
-  (code) => {
-    process.exitCode = code;
-  },
-  (error: unknown) => {
-    console.error(`bench desktop: ${error instanceof Error ? error.message : String(error)}`);
-    process.exitCode = 1;
-  },
-);
+const invokedDirectly =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (invokedDirectly) {
+  main(process.argv.slice(2)).then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (error: unknown) => {
+      console.error(`bench desktop: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    },
+  );
+}
