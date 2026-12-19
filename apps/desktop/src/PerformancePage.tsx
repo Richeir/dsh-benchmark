@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { RpcError, type Platform } from "@app/platform";
 import type { BenchmarkPerformance } from "@app/shared";
 
 interface PerformanceSummaryProps {
   platform: Platform;
+  active?: boolean;
+  refreshKey?: number;
 }
 
 function formatMs(value: number): string {
@@ -23,14 +25,17 @@ function passRateTone(rate: number): "is-high" | "is-mid" | "is-low" {
   return "is-low";
 }
 
-export function PerformanceSummary({ platform }: PerformanceSummaryProps) {
+export function PerformanceSummary({
+  platform,
+  active = true,
+  refreshKey = 0,
+}: PerformanceSummaryProps) {
   const [performance, setPerformance] = useState<BenchmarkPerformance | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [unsupported, setUnsupported] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  async function load() {
-    setLoading(true);
+  const load = useCallback(async () => {
     setError(null);
     setUnsupported(false);
     try {
@@ -44,12 +49,12 @@ export function PerformanceSummary({ platform }: PerformanceSummaryProps) {
     } finally {
       setLoading(false);
     }
-  }
+  }, [platform]);
 
   useEffect(() => {
+    if (!active) return;
     void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [active, refreshKey, load]);
 
   if (unsupported) {
     return (

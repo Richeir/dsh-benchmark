@@ -205,6 +205,9 @@ export function createMemoryPlatform(): Platform {
         case "pick_directory":
           throw new RpcError("unsupported", "浏览器预览不支持原生文件夹选择，请在桌面宿主里使用");
 
+        case "save_text_file":
+          throw new RpcError("unsupported", "浏览器预览不支持原生保存对话框，请在桌面宿主里使用");
+
         case "open_database_directory":
           throw new RpcError("unsupported", "浏览器预览没有本地配置文件");
 

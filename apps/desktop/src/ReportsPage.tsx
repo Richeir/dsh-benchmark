@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Platform } from "@app/platform";
+import { RpcError, type Platform } from "@app/platform";
 import type {
   BenchmarkRun,
   BenchmarkRunDetail,
@@ -94,7 +94,6 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
   const [baseId, setBaseId] = useState<string>("");
   const [candIds, setCandIds] = useState<string[]>([]);
   const [pickerMode, setPickerMode] = useState<PickerMode>(null);
-  const [onlyCommon, setOnlyCommon] = useState(false);
   const [loadingList, setLoadingList] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
 
@@ -103,6 +102,8 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
   const [detailError, setDetailError] = useState<string | null>(null);
 
   const [copied, setCopied] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   const baselineNames = useMemo(() => collectBaselineNames(presets), [presets]);
   const baselineRuns = useMemo(
@@ -126,6 +127,12 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
     const timer = setTimeout(() => setCopied(false), 2000);
     return () => clearTimeout(timer);
   }, [copied]);
+
+  useEffect(() => {
+    if (!exportNotice) return;
+    const timer = setTimeout(() => setExportNotice(null), 5000);
+    return () => clearTimeout(timer);
+  }, [exportNotice]);
 
   useEffect(() => {
     if (!pickerMode) return;
@@ -246,8 +253,8 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
   const canBuildReport = baseDetail !== null && candDetails.length > 0;
   const report = useMemo(() => {
     if (!canBuildReport || !baseDetail) return null;
-    return buildMultiPairedReport(baseDetail, candDetails, { onlyCommon });
-  }, [canBuildReport, baseDetail, candDetails, onlyCommon]);
+    return buildMultiPairedReport(baseDetail, candDetails, { onlyCommon: false });
+  }, [canBuildReport, baseDetail, candDetails]);
 
   function selectBaseRun(id: string) {
     setBaseId(id);
@@ -277,17 +284,41 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
     }
   }
 
-  function exportMarkdown() {
-    if (!report) return;
+  async function exportMarkdown() {
+    if (!report || exporting) return;
     const md = formatMultiReportMarkdown(report);
-    const url = URL.createObjectURL(new Blob([md + "\n"], { type: "text/markdown;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = reportFileName();
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const defaultName = reportFileName();
+    setExporting(true);
+    setDetailError(null);
+    setExportNotice(null);
+    try {
+      const savedPath = await platform.rpc<string | null>("save_text_file", {
+        title: "导出测试报告 Markdown",
+        defaultName,
+        content: `${md}\n`,
+      });
+      if (savedPath) {
+        setExportNotice(`已导出至：${savedPath}`);
+      }
+    } catch (error) {
+      if (error instanceof RpcError && error.code === "unsupported") {
+        const url = URL.createObjectURL(
+          new Blob([md + "\n"], { type: "text/markdown;charset=utf-8" }),
+        );
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = defaultName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setExportNotice("已触发浏览器下载 Markdown 报告");
+      } else {
+        setDetailError(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      setExporting(false);
+    }
   }
 
   if (!enabled) {
@@ -312,6 +343,32 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
         <div className="settings-header">
           <h2>测试报告</h2>
           <p>通过弹窗选择「基准测试」作为 Base，再添加一个或多个预设运行作为对比维度，生成结构化报告与 Markdown。</p>
+        </div>
+        <div className="bench-inline-actions">
+          <button
+            type="button"
+            className="ghost-button"
+            onClick={() => void loadRunsAndPresets()}
+            disabled={loadingList}
+          >
+            {loadingList ? "刷新中…" : "刷新"}
+          </button>
+          <button
+            type="button"
+            className="ghost-button"
+            onClick={() => void copyMarkdown()}
+            disabled={!report}
+          >
+            {copied ? "已复制 Markdown" : "复制 Markdown"}
+          </button>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => void exportMarkdown()}
+            disabled={!report || exporting}
+          >
+            {exporting ? "导出中…" : "导出 Markdown"}
+          </button>
         </div>
       </header>
 
@@ -397,51 +454,23 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
             </div>
           </div>
         </div>
-
-        <div className="report-selector-actions">
-          <label className="bench-checkbox">
-            <input
-              type="checkbox"
-              checked={onlyCommon}
-              onChange={(event) => setOnlyCommon(event.target.checked)}
-            />
-            <span>
-              仅统计共同任务交集
-              {report ? `（${report.commonCount}/${report.totalUnionCount}）` : ""}
-            </span>
-          </label>
-
-          <div className="bench-inline-actions">
-            <button
-              type="button"
-              className="ghost-button"
-              onClick={() => void loadRunsAndPresets()}
-              disabled={loadingList}
-            >
-              {loadingList ? "刷新中…" : "刷新"}
-            </button>
-            <button
-              type="button"
-              className="ghost-button"
-              onClick={() => void copyMarkdown()}
-              disabled={!report}
-            >
-              {copied ? "已复制 Markdown" : "复制 Markdown"}
-            </button>
-            <button
-              type="button"
-              className="primary-button"
-              onClick={exportMarkdown}
-              disabled={!report}
-            >
-              导出 Markdown
-            </button>
-          </div>
-        </div>
       </section>
 
       {listError ? <p className="bench-error">{listError}</p> : null}
       {detailError ? <p className="bench-error">{detailError}</p> : null}
+      {exportNotice ? (
+        <div className="bench-notice" role="status">
+          <span>{exportNotice}</span>
+          <button
+            type="button"
+            className="bench-notice-dismiss"
+            onClick={() => setExportNotice(null)}
+            aria-label="关闭提示"
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
 
       {baselineRuns.length === 0 ? (
         <section className="check-card bench-card">

@@ -64,6 +64,16 @@ pub struct DatabaseInfo {
     pub directory: Option<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveTextFileReq {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub default_name: Option<String>,
+    pub content: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum CheckState {
@@ -415,6 +425,7 @@ pub struct RpcSchema {
     pub test_preset_upsert: (TestPresetUpsertReq, TestPreset),
     pub test_preset_delete: (TestPresetDeleteReq, ()),
     pub pick_directory: (PickDirectoryReq, Option<String>),
+    pub save_text_file: (SaveTextFileReq, Option<String>),
     pub database_info: (DatabaseInfoReq, DatabaseInfo),
     pub open_database_directory: (OpenDatabaseDirectoryReq, ()),
     pub benchmark_run_start: (BenchmarkRunStartReq, BenchmarkRunStartRes),
@@ -453,6 +464,7 @@ pub const COMMANDS: &[&str] = &[
     "test_preset_upsert",
     "test_preset_delete",
     "pick_directory",
+    "save_text_file",
     "database_info",
     "open_database_directory",
     "benchmark_run_start",

@@ -1,7 +1,7 @@
-import { lazy, Suspense, useEffect, useRef, useSyncExternalStore, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useSyncExternalStore, useState } from "react";
 import type { ModelStore } from "@app/model-store";
 import { RpcError, type Platform } from "@app/platform";
-import type { BenchmarkRun, Settings, SystemStatus } from "@app/shared";
+import type { BenchEvent, BenchmarkRun, Settings, SystemStatus } from "@app/shared";
 
 import { PerformanceSummary } from "./PerformancePage";
 
@@ -346,7 +346,7 @@ export function App({ store, platform }: AppProps) {
   const initialCheckStarted = useRef(false);
   const [runs, setRuns] = useState<BenchmarkRun[] | null>(null);
   const [runsUnsupported, setRunsUnsupported] = useState(false);
-  const initialRunsStarted = useRef(false);
+  const [overviewRefreshKey, setOverviewRefreshKey] = useState(0);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -369,7 +369,7 @@ export function App({ store, platform }: AppProps) {
     void checkSystem();
   }, []);
 
-  async function loadRuns() {
+  const loadRuns = useCallback(async () => {
     setRunsUnsupported(false);
     try {
       setRuns(await platform.rpc<BenchmarkRun[]>("benchmark_run_list"));
@@ -378,13 +378,29 @@ export function App({ store, platform }: AppProps) {
         setRunsUnsupported(true);
       }
     }
-  }
+  }, [platform]);
 
   useEffect(() => {
-    if (initialRunsStarted.current) return;
-    initialRunsStarted.current = true;
+    if (activeMenuId !== "overview") return;
     void loadRuns();
-  }, []);
+  }, [activeMenuId, loadRuns]);
+
+  useEffect(() => {
+    const unsubscribe = platform.listen<BenchEvent>("bench://event", (event) => {
+      if (
+        event.kind === "run_finished" ||
+        event.kind === "run_end" ||
+        event.kind === "task_end" ||
+        event.kind === "run_start"
+      ) {
+        void loadRuns();
+        setOverviewRefreshKey((k) => k + 1);
+      }
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [platform, loadRuns]);
 
   async function toggleTheme() {
     const settings: Settings = {
@@ -595,7 +611,11 @@ export function App({ store, platform }: AppProps) {
             </div>
 
             <div className="overview-main">
-              <PerformanceSummary platform={platform} />
+              <PerformanceSummary
+                platform={platform}
+                active={activeMenuId === "overview"}
+                refreshKey={overviewRefreshKey}
+              />
             </div>
           </div>
         </div>

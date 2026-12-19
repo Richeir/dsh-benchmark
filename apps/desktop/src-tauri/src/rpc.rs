@@ -11,7 +11,7 @@ use app_rpc_schema::{
     BenchmarkSettingsGetReq, BenchmarkSettingsSetReq, BenchmarkTaskCancelReq,
     BenchmarkTaskCatalogItem, BenchmarkTaskCatalogReq, BenchmarkTaskRerunReq, DatabaseInfo, DatabaseInfoReq, OpenDatabaseDirectoryReq,
     PickDirectoryReq, PluginBuildInstallReq, PluginBuildInstallRes, PluginDiagnostics,
-    PluginDiagnosticsReq, Settings, SettingsGetReq,
+    PluginDiagnosticsReq, SaveTextFileReq, Settings, SettingsGetReq,
     SettingsSetReq, SystemStatus, SystemStatusReq, TestPreset, TestPresetDeleteReq,
     TestPresetListReq, TestPresetUpsertReq,
 };
@@ -109,6 +109,7 @@ pub fn build_router() -> RpcRouter<AppCtx> {
     router.register("test_preset_upsert", rpc_handler_async!(test_preset_upsert));
     router.register("test_preset_delete", rpc_handler_async!(test_preset_delete));
     router.register("pick_directory", rpc_handler_async!(pick_directory));
+    router.register("save_text_file", rpc_handler_async!(save_text_file));
     router.register("database_info", rpc_handler_async!(database_info));
     router.register(
         "open_database_directory",
@@ -271,6 +272,31 @@ async fn pick_directory(
         .into_path()
         .map_err(|error| CommandError::Validation(format!("无法解析所选路径：{error}")))?;
 
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+async fn save_text_file(
+    ctx: AppCtx,
+    request: SaveTextFileReq,
+) -> Result<Option<String>, CommandError> {
+    let title = request.title.unwrap_or_else(|| "保存文件".to_string());
+    let mut dialog = ctx
+        .app_handle
+        .dialog()
+        .file()
+        .set_title(title)
+        .add_filter("Markdown", &["md"]);
+    if let Some(default_name) = request.default_name.as_deref() {
+        dialog = dialog.set_file_name(default_name);
+    }
+    let Some(path) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|error| CommandError::Validation(format!("无法解析保存路径：{error}")))?;
+    std::fs::write(&path, request.content.as_bytes())
+        .map_err(|error| CommandError::Runner(format!("写入文件失败：{error}")))?;
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 

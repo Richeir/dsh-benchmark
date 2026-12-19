@@ -190,6 +190,15 @@ pub fn start_benchmark(
             log::warn!("finish benchmark run {}: {error}", info.run_id);
         }
         prune_finished_runs(&finish_database);
+        if let Some(handle) = &close_handle {
+            let payload = serde_json::json!({
+                "kind": "run_finished",
+                "runId": info.run_id,
+            });
+            if let Err(error) = handle.emit("bench://event", payload) {
+                log::warn!("emit bench://event run_finished: {error}");
+            }
+        }
         if let Some(label) = closing.lock().expect("closing lock").take() {
             // The job is still in the supervisor map while `on_exit` runs; a
             // synchronous `window.close()` here would hit the window guard and
