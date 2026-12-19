@@ -53,6 +53,7 @@ export function readMetrics(ref: SessionFileRef): SessionMetrics {
   let turns = 0;
   let steps = 0;
   let toolCalls = 0;
+  const toolCallsByName: Record<string, number> = {};
   let assistantMessages = 0;
   let inputTokens = 0;
   let outputTokens = 0;
@@ -84,6 +85,13 @@ export function readMetrics(ref: SessionFileRef): SessionMetrics {
     if (type === "assistant/message") {
       assistantMessages += 1;
       const message = isRecord(data?.message) ? data.message : undefined;
+      if (Array.isArray(message?.content)) {
+        for (const part of message.content) {
+          if (isRecord(part) && part.type === "tool-call" && typeof part.name === "string") {
+            toolCallsByName[part.name] = (toolCallsByName[part.name] ?? 0) + 1;
+          }
+        }
+      }
       const source = isRecord(message?.source) ? message.source : undefined;
       if (typeof source?.provider === "string") provider = source.provider;
       if (typeof source?.model === "string") model = source.model;
@@ -113,6 +121,7 @@ export function readMetrics(ref: SessionFileRef): SessionMetrics {
     turns,
     steps,
     toolCalls,
+    toolCallsByName,
     assistantMessages,
     inputTokens,
     outputTokens,
@@ -219,6 +228,7 @@ export function emptyMetrics(): SessionMetrics {
     turns: 0,
     steps: 0,
     toolCalls: 0,
+    toolCallsByName: {},
     assistantMessages: 0,
     inputTokens: 0,
     outputTokens: 0,

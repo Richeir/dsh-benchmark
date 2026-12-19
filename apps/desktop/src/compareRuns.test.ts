@@ -273,12 +273,32 @@ describe("buildMultiPairedReport & formatMultiReportMarkdown", () => {
     };
     const opsDefault: BenchmarkRunDetail = {
       run: makeRun({ id: "cand-0002", preset: "DSH-OPS 默认", model: "deepseek-chat" }),
-      tasks: [makeTask({ runId: "cand-0002", taskId: "t1", ok: true, totalTokens: 800, steps: 3, toolCalls: 3 })],
+      tasks: [
+        makeTask({
+          runId: "cand-0002",
+          taskId: "t1",
+          ok: true,
+          totalTokens: 800,
+          steps: 3,
+          toolCalls: 3,
+          toolCallsByName: { ops_read: 2, bash: 1 },
+        }),
+      ],
       events: [],
     };
     const opsPtc: BenchmarkRunDetail = {
       run: makeRun({ id: "cand-0003", preset: "DSH-OPS (PTC)", model: "deepseek-chat" }),
-      tasks: [makeTask({ runId: "cand-0003", taskId: "t1", ok: false, totalTokens: 700, steps: 2, toolCalls: 2 })],
+      tasks: [
+        makeTask({
+          runId: "cand-0003",
+          taskId: "t1",
+          ok: false,
+          totalTokens: 700,
+          steps: 2,
+          toolCalls: 2,
+          toolCallsByName: { ops_read: 1, bash: 1 },
+        }),
+      ],
       events: [],
     };
 
@@ -288,6 +308,8 @@ describe("buildMultiPairedReport & formatMultiReportMarkdown", () => {
     expect(report.candidateTotals[0].candTokens).toBe(800);
     expect(report.candidateTotals[1].candTokens).toBe(700);
     expect(report.candidateTotals[1].regressions).toBe(1);
+    expect(report.toolRows[0]).toMatchObject({ tool: "ops_read", isOps: true, baseTotal: 0 });
+    expect(report.toolRows[1]).toMatchObject({ tool: "bash", isOps: false });
 
     const md = formatMultiReportMarkdown(report);
     expect(md).toContain("默认预设 (Base)");
@@ -295,6 +317,8 @@ describe("buildMultiPairedReport & formatMultiReportMarkdown", () => {
     expect(md).toContain("DSH-OPS (PTC)");
     expect(md).toContain("## Per-task pairs · 默认预设 (Base) vs DSH-OPS 默认");
     expect(md).toContain("## Per-task pairs · 默认预设 (Base) vs DSH-OPS (PTC)");
+    expect(md).toContain("## Tool calls");
+    expect(md).toContain("| ops_read |");
     expect(md).toContain("credits (DeepSeek-Flash 闲时 ¥)");
   });
 

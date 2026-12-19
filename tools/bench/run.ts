@@ -244,6 +244,7 @@ async function main(argv: readonly string[]): Promise<number> {
       preset: { type: "string" },
       timeout: { type: "string" },
       concurrency: { type: "string" },
+      retries: { type: "string" },
       "source-home": { type: "string" },
       exe: { type: "string" },
       focus: { type: "boolean", default: false },
@@ -267,7 +268,8 @@ async function main(argv: readonly string[]): Promise<number> {
   --port <n>             CDP port (default: 9240)
   --preset <label>       Select an agent preset before each task (e.g. "OPS (PTC)")
   --timeout <sec>        Per-task deadline override
-  --concurrency <n>      Parallel desktop workers (1-10, default: 1)
+  --concurrency <n>      Parallel desktop workers (1-3, default: 1)
+  --retries <n>          Automatic retries per failed attempt (0-3, default: 0)
   --source-home <dir>    DSH_HOME carrying the desktop model credentials (default: $DSH_HOME or ~/.dsh)
   --exe <path>           Desktop executable override
   --focus                Bring the launched window to the foreground (off by default)
@@ -306,8 +308,12 @@ task verdict is strict, and the summary reports the pass@N fraction.
     throw new Error(`invalid --timeout: ${values.timeout}`);
   }
   const concurrency = values.concurrency === undefined ? 1 : Number(values.concurrency);
-  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 10) {
-    throw new Error(`invalid --concurrency: ${values.concurrency} (expected integer 1-10)`);
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 3) {
+    throw new Error(`invalid --concurrency: ${values.concurrency} (expected integer 1-3)`);
+  }
+  const retries = values.retries === undefined ? 0 : Number(values.retries);
+  if (!Number.isInteger(retries) || retries < 0 || retries > 3) {
+    throw new Error(`invalid --retries: ${values.retries} (expected integer 0-3)`);
   }
 
   fs.mkdirSync(sweepDir, { recursive: true });
@@ -554,7 +560,24 @@ task verdict is strict, and the summary reports the pass@N fraction.
         const taskResultDir = path.join(sweepDir, "tasks", entry.task.id);
         for (let attempt = 1; attempt <= entry.task.repeat; attempt += 1) {
           if (abort.signal.aborted) break;
-          const result = await runAttempt(worker, entry, attempt);
+          let result: AttemptResult | null = null;
+          for (let retry = 0; retry <= retries; retry += 1) {
+            if (abort.signal.aborted) break;
+            if (retry > 0) {
+              emit("attempt_retry", {
+                taskId: entry.task.id,
+                attempt,
+                retry,
+                maxRetries: retries,
+                error: result?.error ?? "failed",
+              });
+              fs.rmSync(entry.workspace.path, { recursive: true, force: true });
+              materializeFixture(entry.workspace.path, entry.fixture);
+            }
+            result = await runAttempt(worker, entry, attempt);
+            if (result.ok || result.cancelled || abort.signal.aborted) break;
+          }
+          if (result === null) break;
           attempts.push(result);
           emit("attempt_end", {
             taskId: entry.task.id,

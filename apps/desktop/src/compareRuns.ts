@@ -963,6 +963,18 @@ export interface MultiCandidateTotals {
   };
 }
 
+export interface MultiToolRow {
+  tool: string;
+  isOps: boolean;
+  baseTotal: number;
+  candTotals: number[];
+  perTask: Array<{
+    taskId: string;
+    base: number;
+    cands: number[];
+  }>;
+}
+
 export interface MultiPairedReport {
   base: BenchmarkRunDetail;
   baseLabel: string;
@@ -972,6 +984,7 @@ export interface MultiPairedReport {
   totalUnionCount: number;
   configRows: ConfigDiffRow[];
   rows: MultiPairedTaskRow[];
+  toolRows: MultiToolRow[];
   baseTotals: {
     tokens: number;
     steps: number;
@@ -1222,6 +1235,54 @@ export function buildMultiPairedReport(
     };
   });
 
+  // Aggregate per-tool call counts across scoped tasks (matching dsh-ops/bench/compare.mjs).
+  const toolTotals = new Map<string, { base: number; cands: number[] }>();
+  for (const row of rows) {
+    const baseCounts = row.baseTask?.toolCallsByName ?? {};
+    for (const [name, value] of Object.entries(baseCounts)) {
+      if (!value) continue;
+      const entry = toolTotals.get(name) ?? {
+        base: 0,
+        cands: labeledCandidates.map(() => 0),
+      };
+      entry.base += value;
+      toolTotals.set(name, entry);
+    }
+    row.candCells.forEach((cell, idx) => {
+      const candCounts = cell.task?.toolCallsByName ?? {};
+      for (const [name, value] of Object.entries(candCounts)) {
+        if (!value) continue;
+        const entry = toolTotals.get(name) ?? {
+          base: 0,
+          cands: labeledCandidates.map(() => 0),
+        };
+        entry.cands[idx] += value;
+        toolTotals.set(name, entry);
+      }
+    });
+  }
+
+  const toolRows: MultiToolRow[] = Array.from(toolTotals.entries())
+    .map(([tool, totals]) => ({
+      tool,
+      isOps: tool.startsWith("ops"),
+      baseTotal: totals.base,
+      candTotals: totals.cands,
+      perTask: rows.map((row) => ({
+        taskId: row.taskId,
+        base: row.baseTask?.toolCallsByName?.[tool] ?? 0,
+        cands: row.candCells.map((cell) => cell.task?.toolCallsByName?.[tool] ?? 0),
+      })),
+    }))
+    .sort((left, right) => {
+      const opsDiff = Number(right.isOps) - Number(left.isOps);
+      if (opsDiff !== 0) return opsDiff;
+      const rightMax = Math.max(0, ...right.candTotals);
+      const leftMax = Math.max(0, ...left.candTotals);
+      if (rightMax !== leftMax) return rightMax - leftMax;
+      return left.tool.localeCompare(right.tool);
+    });
+
   return {
     base,
     baseLabel,
@@ -1231,6 +1292,7 @@ export function buildMultiPairedReport(
     totalUnionCount: allTaskIds.length,
     configRows,
     rows,
+    toolRows,
     baseTotals: {
       tokens: baseTokens,
       steps: baseSteps,
@@ -1314,6 +1376,41 @@ export function formatMultiReportMarkdown(report: MultiPairedReport): string {
     lines.push(
       `| **TOTAL** | ${formatGroupedNumber(totals.baseTokens)} | ${candCell(totals.candTokens, totals.tokensPct)} | ${arrowCell(totals.baseSteps, totals.candSteps, totals.stepsPct)} | ${arrowCell(totals.baseToolCalls, totals.candToolCalls, totals.toolCallsPct)} | ${timeCell(totals.baseDurationMs, totals.candDurationMs, totals.durationPct)} | ${report.baseTotals.passes}/${report.baseTotals.runs}→${totals.passes}/${totals.runs} |`,
       "",
+    );
+
+    if (report.toolRows.length > 0) {
+      const taskHeaders = report.rows
+        .filter((row) => row.baseTask !== null || row.candCells[idx].task !== null)
+        .map((row) => row.taskId);
+      const colorTool = (isOps: boolean, baseCount: number, candCount: number) => {
+        if (candCount === baseCount) return formatGroupedNumber(candCount);
+        const good = isOps ? candCount > baseCount : candCount < baseCount;
+        return `<span style="color:${good ? REPORT_GREEN : REPORT_RED}">${formatGroupedNumber(candCount)}</span>`;
+      };
+      lines.push(
+        `## Tool calls${sectionSuffix}`,
+        "",
+        `| tool | ${report.baseLabel} | ${cand.label} | ${taskHeaders.join(" | ")} |`,
+        `| --- | --- | --- | ${taskHeaders.map(() => "---").join(" | ")} |`,
+      );
+      for (const toolRow of report.toolRows) {
+        const candTotal = toolRow.candTotals[idx] ?? 0;
+        const perTaskCells = report.rows
+          .map((row, rowIdx) => ({ row, taskCell: toolRow.perTask[rowIdx] }))
+          .filter(({ row }) => row.baseTask !== null || row.candCells[idx].task !== null)
+          .map(({ taskCell }) => {
+            const cVal = taskCell.cands[idx] ?? 0;
+            if (taskCell.base === 0 && cVal === 0) return "—";
+            return `${formatGroupedNumber(taskCell.base)} → ${colorTool(toolRow.isOps, taskCell.base, cVal)}`;
+          });
+        lines.push(
+          `| ${toolRow.tool} | ${formatGroupedNumber(toolRow.baseTotal)} | ${colorTool(toolRow.isOps, toolRow.baseTotal, candTotal)} | ${perTaskCells.join(" | ")} |`,
+        );
+      }
+      lines.push("");
+    }
+
+    lines.push(
       `## Per-task bucket detail${sectionSuffix}`,
       "",
       `| task | input: ${report.baseLabel}→${cand.label} (Δ%) | output: ${report.baseLabel}→${cand.label} (Δ%) | cache read: ${report.baseLabel}→${cand.label} (Δ%) | credits (DeepSeek-Flash 闲时 ¥) |`,

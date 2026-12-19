@@ -76,6 +76,7 @@ export function BenchmarksPage({ platform, active = true, onRunStarted }: Benchm
 
   const [timeoutSeconds, setTimeoutSeconds] = useState("");
   const [concurrency, setConcurrency] = useState(1);
+  const [retries, setRetries] = useState(1);
   const [sourceHome, setSourceHome] = useState("");
   const [minimize, setMinimize] = useState(true);
   const [confirmingCost, setConfirmingCost] = useState(false);
@@ -220,7 +221,8 @@ export function BenchmarksPage({ platform, active = true, onRunStarted }: Benchm
         sourceHome: sourceHome.trim() === "" ? null : sourceHome.trim(),
         timeoutMs: timeoutNumber === null ? null : Math.round(timeoutNumber * 1000),
         minimize,
-        concurrency: Math.max(1, Math.min(10, Math.round(concurrency))),
+        concurrency,
+        retries,
       });
       onRunStarted?.(response.runId);
     } catch (error) {
@@ -454,41 +456,49 @@ export function BenchmarksPage({ platform, active = true, onRunStarted }: Benchm
               </label>
             </div>
 
-            <div className="bench-field">
-              <span className="bench-label">并行任务数（1～10）</span>
-              <div className="bench-concurrency-row">
-                <div className="bench-concurrency-pills" role="group" aria-label="快捷并发数">
-                  {[1, 2, 3, 6].map((value) => (
-                    <button
-                      key={value}
-                      type="button"
-                      className={
-                        concurrency === value
-                          ? "bench-concurrency-pill is-active"
-                          : "bench-concurrency-pill"
-                      }
-                      onClick={() => setConcurrency(value)}
-                    >
-                      {value}
-                    </button>
-                  ))}
+            <div className="bench-field-row">
+              <div className="bench-field">
+                <span className="bench-label">并行任务数</span>
+                <div className="bench-concurrency-row">
+                  <div className="bench-concurrency-pills" role="group" aria-label="并行任务数">
+                    {[1, 2, 3].map((value) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={
+                          concurrency === value
+                            ? "bench-concurrency-pill is-active"
+                            : "bench-concurrency-pill"
+                        }
+                        onClick={() => setConcurrency(value)}
+                      >
+                        {value} 个
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <input
-                  type="number"
-                  min={1}
-                  max={10}
-                  step={1}
-                  className="bench-concurrency-input"
-                  aria-label="自定义并行任务数"
-                  value={concurrency}
-                  onChange={(event) => {
-                    const next = Number(event.target.value);
-                    if (Number.isFinite(next)) {
-                      setConcurrency(Math.max(1, Math.min(10, Math.round(next))));
-                    }
-                  }}
-                />
-                <span className="dim-text">同时运行多个隔离实例，可缩短总耗时（请留意模型 QPS 限制）</span>
+              </div>
+
+              <div className="bench-field">
+                <span className="bench-label">遇到失败重试次数</span>
+                <div className="bench-concurrency-row">
+                  <div className="bench-concurrency-pills" role="group" aria-label="失败重试次数">
+                    {[0, 1, 2, 3].map((value) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={
+                          retries === value
+                            ? "bench-concurrency-pill is-active"
+                            : "bench-concurrency-pill"
+                        }
+                        onClick={() => setRetries(value)}
+                      >
+                        {value} 次
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             </div>
 

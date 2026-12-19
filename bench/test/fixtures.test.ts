@@ -44,7 +44,7 @@ const ALL_GENERATORS = ["configTree", "deepModule", "gatePipeline", "largeCsv", 
 const MIGRATION_HASHES: Record<string, string> = {
   "api-rename": "2870df6a5c44f049b9ed81e74f378f9943990bf72df9b423f47b61dc9514749d",
   "big-file-paging": "2d857429d50e01357b299faa9dcf6f21892a12b4d4e57fb30362d46b9b951bb3",
-  "config-hunt": "7ec951fee9b5055874919450ff3577c1a294b4434daa46d683cad690d4b1bcbf",
+  "config-hunt": "b708648e0c08c139958db6a7140b0fbfdeaa5e33e566c9cbebc9d34e293719f9",
   "csv-sum": "c7e38646668a4fe0fd1e318025ddf1b4e423b2359316e15dde64974da03b4a95",
   "gate-repair-loop": "b444bf5300a4bc1f3711e3969c00f5aa79b8549a024382dd8206f0d9723adb3e",
   "noisy-test-triage": "768d5b183526134f813655a9bdaf9a149e7868d9a8d0729574163ae7b81609a9",

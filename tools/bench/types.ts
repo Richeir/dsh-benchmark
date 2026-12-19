@@ -16,6 +16,7 @@ export interface SessionMetrics {
   readonly turns: number;
   readonly steps: number;
   readonly toolCalls: number;
+  readonly toolCallsByName?: Record<string, number>;
   readonly assistantMessages: number;
   readonly inputTokens: number;
   readonly outputTokens: number;

@@ -67,6 +67,7 @@ pub struct BenchmarkRequest {
     pub timeout_ms: Option<u32>,
     pub minimize: bool,
     pub concurrency: u32,
+    pub retries: u32,
     pub artifact_dir: PathBuf,
     /// Overrides the host's default `tools/bench/run.ts`.
     pub runner_path: Option<PathBuf>,
@@ -278,9 +279,15 @@ pub fn benchmark_run_start(
     };
     let timeout_ms = request.timeout_ms.or(settings.default_timeout_ms);
     let concurrency = request.concurrency.unwrap_or(1);
-    if !(1..=10).contains(&concurrency) {
+    if !(1..=3).contains(&concurrency) {
         return Err(Error::Validation(
-            "并行任务数必须在 1 到 10 之间".to_string(),
+            "并行任务数必须在 1 到 3 之间".to_string(),
+        ));
+    }
+    let retries = request.retries.unwrap_or(0);
+    if !(0..=3).contains(&retries) {
+        return Err(Error::Validation(
+            "失败重试次数必须在 0 到 3 之间".to_string(),
         ));
     }
     let artifact_root = settings
@@ -304,6 +311,7 @@ pub fn benchmark_run_start(
         timeout_ms,
         minimize: request.minimize.unwrap_or(true),
         concurrency,
+        retries,
         artifact_dir: artifact_dir.clone(),
         runner_path: settings.runner_path.as_deref().map(PathBuf::from),
         dsh_exe,
@@ -674,15 +682,12 @@ fn inspect_profile_plugins(profile_dir: &Path, cordis_files: &[&Path]) -> Vec<Pr
                 ("not_installed", "未安装")
             } else if dependency.is_some() && !installed_in_node_modules {
                 ("warning", "已写入 package.json，但 node_modules 中缺失")
-            } else if in_cordis && (installed_in_node_modules || dependency.is_some()) {
+            } else if (in_cordis || bundle_enabled)
+                && (installed_in_node_modules || dependency.is_some())
+            {
                 ("enabled", "已安装并启用")
             } else if in_cordis && !installed_in_node_modules && dependency.is_none() {
                 ("warning", "仅在 cordis 中配置，但缺少已安装包")
-            } else if bundle_enabled && (installed_in_node_modules || dependency.is_some()) {
-                (
-                    "installed",
-                    "已安装并加入 bundles（未在 cordis 配置中生效，请检查桌面端插件状态）",
-                )
             } else {
                 ("warning", "已安装但未在 bundles / cordis 中启用")
             };
@@ -1346,9 +1351,31 @@ fn run_desktop_cli_plugin_add(cli_path: &str, tarball_path: &Path) -> Result<Str
     Ok(text)
 }
 
+fn decode_command_output(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return String::new();
+    }
+    let has_utf16le_bom = bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE;
+    let looks_utf16le = bytes.len() >= 4 && bytes.len() % 2 == 0 && {
+        let odd_zeros = bytes.iter().skip(1).step_by(2).filter(|&&b| b == 0).count();
+        odd_zeros * 4 > bytes.len() / 2
+    };
+    if has_utf16le_bom || looks_utf16le {
+        let start = if has_utf16le_bom { 2 } else { 0 };
+        let units: Vec<u16> = bytes[start..]
+            .chunks_exact(2)
+            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units)
+            .trim_start_matches('\u{FEFF}')
+            .replace('\0', "");
+    }
+    String::from_utf8_lossy(bytes).replace('\0', "")
+}
+
 fn combine_process_output(output: &std::process::Output) -> String {
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = decode_command_output(&output.stdout);
+    let stderr = decode_command_output(&output.stderr);
     [stdout.trim(), stderr.trim()]
         .into_iter()
         .filter(|part| !part.is_empty())
@@ -1489,7 +1516,11 @@ fn probe(id: &str, name: &str, program: &str, args: &[&str]) -> SystemCheck {
 
     match run_probe(program, args) {
         ProbeOutcome::Installed(output) => SystemCheck {
-            state: CheckState::Ok,
+            state: if output.status.success() {
+                CheckState::Ok
+            } else {
+                CheckState::Unknown
+            },
             version: first_line(&output.stdout).or_else(|| first_line(&output.stderr)),
             detail: if output.status.success() {
                 None
@@ -1515,7 +1546,7 @@ fn probe(id: &str, name: &str, program: &str, args: &[&str]) -> SystemCheck {
 }
 
 fn first_line(bytes: &[u8]) -> Option<String> {
-    String::from_utf8_lossy(bytes)
+    decode_command_output(bytes)
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
@@ -1531,26 +1562,71 @@ fn run_probe(program: &str, args: &[&str]) -> ProbeOutcome {
     let mut locate = std::process::Command::new("where");
     locate.arg(program).creation_flags(CREATE_NO_WINDOW);
 
-    match locate.output() {
-        Ok(output) if output.status.success() => {}
-        Ok(_) => return ProbeOutcome::Missing,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return ProbeOutcome::Missing;
-        }
+    let found_in_path = match locate.output() {
+        Ok(output) => output.status.success(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => return ProbeOutcome::Unknown(error.to_string()),
+    };
+
+    if found_in_path {
+        let mut command = std::process::Command::new("cmd");
+        command
+            .arg("/C")
+            .arg(program)
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW);
+
+        match command.output() {
+            Ok(output) if output.status.success() || program != "bash" => {
+                return ProbeOutcome::Installed(output);
+            }
+            Ok(fallback_source) => {
+                // On Windows, `C:\Windows\System32\bash.exe` (WSL launcher) often
+                // returns UTF-16LE `E_ACCESSDENIED` when WSL isn't installed or
+                // accessible; fall back to Git Bash if available.
+                for candidate in [
+                    r"C:\Program Files\Git\bin\bash.exe",
+                    r"C:\Program Files\Git\usr\bin\bash.exe",
+                    r"C:\Program Files (x86)\Git\bin\bash.exe",
+                ] {
+                    if !Path::new(candidate).is_file() {
+                        continue;
+                    }
+                    if let Ok(output) = std::process::Command::new(candidate)
+                        .args(args)
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .output()
+                        && output.status.success()
+                    {
+                        return ProbeOutcome::Installed(output);
+                    }
+                }
+                return ProbeOutcome::Installed(fallback_source);
+            }
+            Err(error) => return ProbeOutcome::Unknown(error.to_string()),
+        }
     }
 
-    let mut command = std::process::Command::new("cmd");
-    command
-        .arg("/C")
-        .arg(program)
-        .args(args)
-        .creation_flags(CREATE_NO_WINDOW);
-
-    match command.output() {
-        Ok(output) => ProbeOutcome::Installed(output),
-        Err(error) => ProbeOutcome::Unknown(error.to_string()),
+    if program == "bash" {
+        for candidate in [
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"C:\Program Files\Git\usr\bin\bash.exe",
+            r"C:\Program Files (x86)\Git\bin\bash.exe",
+        ] {
+            if !Path::new(candidate).is_file() {
+                continue;
+            }
+            if let Ok(output) = std::process::Command::new(candidate)
+                .args(args)
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            {
+                return ProbeOutcome::Installed(output);
+            }
+        }
     }
+
+    ProbeOutcome::Missing
 }
 
 #[cfg(not(windows))]
@@ -2471,5 +2547,15 @@ mod tests {
         assert_eq!(inspected.plugins[1].id, "dsh-live-compact");
         assert_eq!(inspected.plugins[1].state, "warning");
         assert!(inspected.plugins[1].detail.contains("路径已不存在"));
+    }
+
+    #[test]
+    fn decode_command_output_handles_utf16le_windows_messages() {
+        let sample = "错误代码: Bash/E_ACCESSDENIED\r\n";
+        let bytes: Vec<u8> = sample.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let decoded = decode_command_output(&bytes);
+        assert!(decoded.contains("错误代码: Bash/E_ACCESSDENIED"));
+        assert!(!decoded.contains('\0'));
+        assert!(!decoded.contains('\u{FFFD}'));
     }
 }

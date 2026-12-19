@@ -2,7 +2,7 @@
 import type { BenchmarkAttempt } from "./BenchmarkAttempt";
 import type { BenchmarkVerify } from "./BenchmarkVerify";
 
-export type BenchmarkTask = { runId: string, taskId: string, title: string, prompt: string, workspace: string, workspaceTitle: string, fixtureSha256: string, transcriptPath: string, startedAt: string | null, finishedAt: string | null, elapsedMs: number, completed: boolean, timedOut: boolean, cancelled: boolean, workspaceCwdMatches: boolean, ok: boolean, turns: number, steps: number, toolCalls: number, inputTokens: number, outputTokens: number, cacheReadTokens: number, totalTokens: number, model: string | null, provider: string | null, preset: string | null, sessionPath: string | null, sessionCwd: string | null, verify: BenchmarkVerify, error: string | null, 
+export type BenchmarkTask = { runId: string, taskId: string, title: string, prompt: string, workspace: string, workspaceTitle: string, fixtureSha256: string, transcriptPath: string, startedAt: string | null, finishedAt: string | null, elapsedMs: number, completed: boolean, timedOut: boolean, cancelled: boolean, workspaceCwdMatches: boolean, ok: boolean, turns: number, steps: number, toolCalls: number, toolCallsByName?: { [key in string]?: number }, inputTokens: number, outputTokens: number, cacheReadTokens: number, totalTokens: number, model: string | null, provider: string | null, preset: string | null, sessionPath: string | null, sessionCwd: string | null, verify: BenchmarkVerify, error: string | null, 
 /**
  * How many of the planned attempts passed.
  */

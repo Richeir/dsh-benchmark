@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Platform } from "@app/platform";
 import type {
-  BenchmarkArtifactReadRes,
-  BenchmarkCheck,
   BenchmarkRun,
   BenchmarkRunDetail,
   TestPreset,
@@ -13,7 +11,6 @@ import {
   formatMultiReportMarkdown,
   reportFileName,
   type CompareChangeKind,
-  type MultiPairedTaskRow,
   type PairedPassCount,
 } from "./compareRuns";
 import {
@@ -26,13 +23,6 @@ import {
 interface ReportsPageProps {
   platform: Platform;
   active?: boolean;
-}
-
-interface TranscriptEntry {
-  loading: boolean;
-  text: string | null;
-  truncated: boolean;
-  error: string | null;
 }
 
 type PickerMode = null | "base" | "cand";
@@ -86,8 +76,14 @@ function renderSignedPct(pct: number | null) {
   );
 }
 
-function checkKey(check: BenchmarkCheck): string {
-  return check.path ? `${check.type} ${check.path}` : check.type;
+function renderToolAdoptionCount(isOps: boolean, baseCount: number, candCount: number) {
+  if (candCount === baseCount) return <span>{formatGrouped(candCount)}</span>;
+  const good = isOps ? candCount > baseCount : candCount < baseCount;
+  return (
+    <span className={good ? "report-delta is-good" : "report-delta is-bad"}>
+      {formatGrouped(candCount)}
+    </span>
+  );
 }
 
 export function ReportsPage({ platform, active = true }: ReportsPageProps) {
@@ -106,8 +102,6 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
-  const [drilldownTaskId, setDrilldownTaskId] = useState<string | null>(null);
-  const [transcripts, setTranscripts] = useState<Record<string, TranscriptEntry>>({});
   const [copied, setCopied] = useState(false);
 
   const baselineNames = useMemo(() => collectBaselineNames(presets), [presets]);
@@ -231,10 +225,6 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
     };
   }, [enabled, baseId, candIds, runs, detailCache, platform]);
 
-  useEffect(() => {
-    setTranscripts({});
-  }, [drilldownTaskId, baseId, candIds]);
-
   const baseRun = runs.find((r) => r.id === baseId) ?? null;
   const candRuns = useMemo(
     () =>
@@ -258,28 +248,6 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
     if (!canBuildReport || !baseDetail) return null;
     return buildMultiPairedReport(baseDetail, candDetails, { onlyCommon });
   }, [canBuildReport, baseDetail, candDetails, onlyCommon]);
-
-  const drilldownRow: MultiPairedTaskRow | null = useMemo(() => {
-    if (!report || !drilldownTaskId) return null;
-    return report.rows.find((row) => row.taskId === drilldownTaskId) ?? null;
-  }, [report, drilldownTaskId]);
-
-  const alignedCheckKeys = useMemo(() => {
-    if (!drilldownRow) return [];
-    const seen = new Set<string>();
-    const keys: string[] = [];
-    for (const task of [drilldownRow.baseTask, ...drilldownRow.candCells.map((c) => c.task)]) {
-      if (!task) continue;
-      for (const check of task.verify.checks) {
-        const key = checkKey(check);
-        if (!seen.has(key)) {
-          seen.add(key);
-          keys.push(key);
-        }
-      }
-    }
-    return keys;
-  }, [drilldownRow]);
 
   function selectBaseRun(id: string) {
     setBaseId(id);
@@ -320,57 +288,6 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
     link.click();
     document.body.removeChild(link);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  async function loadSideBySideTranscripts(row: MultiPairedTaskRow) {
-    if (!report) return;
-    const targets = [
-      { runId: report.base.run.id, task: row.baseTask },
-      ...report.candidates.map((cand, idx) => ({
-        runId: cand.detail.run.id,
-        task: row.candCells[idx].task,
-      })),
-    ].filter(
-      (item): item is { runId: string; task: NonNullable<typeof item.task> } =>
-        item.task !== null && item.task.transcriptPath !== "",
-    );
-    if (targets.length === 0) return;
-
-    setTranscripts((prev) => {
-      const next = { ...prev };
-      for (const t of targets) {
-        next[t.runId] = { loading: true, text: null, truncated: false, error: null };
-      }
-      return next;
-    });
-
-    await Promise.all(
-      targets.map(async ({ runId, task }) => {
-        try {
-          const result = await platform.rpc<BenchmarkArtifactReadRes>("benchmark_artifact_read", {
-            runId,
-            taskId: task.taskId,
-            kind: "transcript",
-            path: null,
-            maxBytes: null,
-          });
-          setTranscripts((prev) => ({
-            ...prev,
-            [runId]: { loading: false, text: result.text, truncated: result.truncated, error: null },
-          }));
-        } catch (error) {
-          setTranscripts((prev) => ({
-            ...prev,
-            [runId]: {
-              loading: false,
-              text: null,
-              truncated: false,
-              error: error instanceof Error ? error.message : String(error),
-            },
-          }));
-        }
-      }),
-    );
   }
 
   if (!enabled) {
@@ -608,48 +525,12 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
             ))}
           </section>
 
-          <section className="check-card bench-card" aria-label="环境与配置对比">
-            <header className="check-card-header">
-              <div>
-                <h3>环境与配置对比</h3>
-                <p className="check-card-subtitle">
-                  列标题已联动各次运行对应的预设名称，差异行自动高亮
-                </p>
-              </div>
-            </header>
-            <div className="compare-table-wrap">
-              <table className="compare-config-table">
-                <thead>
-                  <tr>
-                    <th>维度</th>
-                    <th>{report.baseLabel}</th>
-                    {report.candidates.map((cand) => (
-                      <th key={cand.detail.run.id}>{cand.label}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.configRows.map((row) => (
-                    <tr key={row.key} className={row.differs ? "is-diff" : ""}>
-                      <th>{row.label}</th>
-                      {row.values.map((val, idx) => (
-                        <td key={`${row.key}-${idx}`}>
-                          <span>{val}</span>
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
           <section className="check-card bench-card" aria-label="每任务配对">
             <header className="check-card-header">
               <div>
                 <h3>Per-task pairs · 每任务配对</h3>
                 <p className="check-card-subtitle">
-                  点击任意任务行展开 Verify 检查项与 Transcript 并排下钻
+                  展示基准与对比预设在各任务上的 Token、步数、工具调用、耗时与通过率
                 </p>
               </div>
             </header>
@@ -671,21 +552,15 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                     {report.rows.map((row) => {
                       const cell = row.candCells[0];
                       const badge = CHANGE_BADGES[cell.changeKind];
-                      const selected = drilldownTaskId === row.taskId;
                       return (
                         <tr
                           key={row.taskId}
                           className={[
-                            "compare-row",
                             cell.changeKind === "regression" ? "is-regression" : "",
                             cell.changeKind === "fixed" ? "is-fixed" : "",
-                            selected ? "is-selected" : "",
                           ]
                             .filter(Boolean)
                             .join(" ")}
-                          onClick={() =>
-                            setDrilldownTaskId((prev) => (prev === row.taskId ? null : row.taskId))
-                          }
                         >
                           <td>
                             <div className="compare-task-title-line">
@@ -764,15 +639,8 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                   </thead>
                   <tbody>
                     {report.rows.map((row) => {
-                      const selected = drilldownTaskId === row.taskId;
                       return (
-                        <tr
-                          key={row.taskId}
-                          className={selected ? "compare-row is-selected" : "compare-row"}
-                          onClick={() =>
-                            setDrilldownTaskId((prev) => (prev === row.taskId ? null : row.taskId))
-                          }
-                        >
+                        <tr key={row.taskId}>
                           <td>
                             <div className="compare-task-title-line">
                               <span className="report-task-id">{row.taskId}</span>
@@ -841,6 +709,75 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                 </table>
               )}
             </div>
+          </section>
+
+          <section className="check-card bench-card" aria-label="工具调用明细">
+            <header className="check-card-header">
+              <div>
+                <h3>Tool calls · 工具调用</h3>
+                <p className="check-card-subtitle">
+                  按工具名称统计调用次数；ops* 工具增长为绿，内置工具减少为绿
+                </p>
+              </div>
+            </header>
+            {report.toolRows.length > 0 ? (
+              <div className="compare-table-wrap">
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th>tool</th>
+                      <th className="is-num">{report.baseLabel}</th>
+                      {report.candidates.map((cand) => (
+                        <th key={`th-tool-${cand.detail.run.id}`} className="is-num">
+                          {cand.label}
+                        </th>
+                      ))}
+                      {report.candidates.length === 1
+                        ? report.rows.map((row) => (
+                            <th key={`th-tool-task-${row.taskId}`}>{row.taskId}</th>
+                          ))
+                        : null}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.toolRows.map((toolRow) => (
+                      <tr key={toolRow.tool}>
+                        <td>
+                          <span className="report-task-id">{toolRow.tool}</span>
+                        </td>
+                        <td className="is-num mono">{formatGrouped(toolRow.baseTotal)}</td>
+                        {toolRow.candTotals.map((candTotal, idx) => (
+                          <td key={`${toolRow.tool}-c-${idx}`} className="is-num mono">
+                            {renderToolAdoptionCount(toolRow.isOps, toolRow.baseTotal, candTotal)}
+                          </td>
+                        ))}
+                        {report.candidates.length === 1
+                          ? toolRow.perTask.map((cell) => {
+                              const cVal = cell.cands[0] ?? 0;
+                              return (
+                                <td key={`${toolRow.tool}-${cell.taskId}`} className="mono">
+                                  {cell.base === 0 && cVal === 0 ? (
+                                    <span className="dim-text">—</span>
+                                  ) : (
+                                    <>
+                                      {formatGrouped(cell.base)} →{" "}
+                                      {renderToolAdoptionCount(toolRow.isOps, cell.base, cVal)}
+                                    </>
+                                  )}
+                                </td>
+                              );
+                            })
+                          : null}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="bench-empty">
+                当前对比的运行记录暂未包含工具调用名称明细（新运行的任务会自动采集；历史记录若存在 transcript.json 也会自动解析）。
+              </p>
+            )}
           </section>
 
           <section className="check-card bench-card" aria-label="Token 桶明细">
@@ -1014,106 +951,41 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
             </div>
           </section>
 
-          {drilldownRow ? (
-            <section className="check-card bench-card compare-drilldown" aria-label="单任务下钻">
-              <header className="check-card-header">
-                <div>
-                  <h3>任务下钻 · {drilldownRow.taskId}</h3>
-                  <p className="check-card-subtitle">{drilldownRow.title}</p>
-                </div>
-                <div className="bench-inline-actions">
-                  <button
-                    type="button"
-                    className="ghost-button"
-                    onClick={() => void loadSideBySideTranscripts(drilldownRow)}
-                  >
-                    并排预览 Transcript
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost-button"
-                    onClick={() => setDrilldownTaskId(null)}
-                  >
-                    收起
-                  </button>
-                </div>
-              </header>
-              <div className="compare-table-wrap">
-                <table className="compare-config-table">
-                  <thead>
-                    <tr>
-                      <th>明细 / 检查项</th>
-                      <th>{report.baseLabel}</th>
-                      {report.candidates.map((cand) => (
-                        <th key={cand.detail.run.id}>{cand.label}</th>
+          <section className="check-card bench-card" aria-label="环境与配置对比">
+            <header className="check-card-header">
+              <div>
+                <h3>环境与配置对比</h3>
+                <p className="check-card-subtitle">
+                  列标题已联动各次运行对应的预设名称，差异行自动高亮
+                </p>
+              </div>
+            </header>
+            <div className="compare-table-wrap">
+              <table className="compare-config-table">
+                <thead>
+                  <tr>
+                    <th>维度</th>
+                    <th>{report.baseLabel}</th>
+                    {report.candidates.map((cand) => (
+                      <th key={cand.detail.run.id}>{cand.label}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.configRows.map((row) => (
+                    <tr key={row.key} className={row.differs ? "is-diff" : ""}>
+                      <th>{row.label}</th>
+                      {row.values.map((val, idx) => (
+                        <td key={`${row.key}-${idx}`}>
+                          <span>{val}</span>
+                        </td>
                       ))}
                     </tr>
-                  </thead>
-                  <tbody>
-                    {alignedCheckKeys.map((key) => {
-                      const baseCheck = drilldownRow.baseTask?.verify.checks.find((c) => checkKey(c) === key);
-                      return (
-                        <tr key={key}>
-                          <th>{key}</th>
-                          <td>
-                            {baseCheck ? (
-                              <span className={baseCheck.passed ? "compare-check-ok" : "compare-check-fail"}>
-                                {baseCheck.passed ? "✓" : "✗"} {baseCheck.detail}
-                              </span>
-                            ) : "—"}
-                          </td>
-                          {drilldownRow.candCells.map((cell, idx) => {
-                            const matched = cell.task?.verify.checks.find((c) => checkKey(c) === key);
-                            return (
-                              <td key={`${key}-${idx}`}>
-                                {matched ? (
-                                  <span className={matched.passed ? "compare-check-ok" : "compare-check-fail"}>
-                                    {matched.passed ? "✓" : "✗"} {matched.detail}
-                                  </span>
-                                ) : "—"}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      );
-                    })}
-                    {alignedCheckKeys.length === 0 ? (
-                      <tr>
-                        <td colSpan={report.candidates.length + 2} className="compare-empty-cell">
-                          暂无 Verify 检查项记录
-                        </td>
-                      </tr>
-                    ) : null}
-                  </tbody>
-                </table>
-              </div>
-
-              {Object.keys(transcripts).length > 0 ? (
-                <div className="compare-transcript-grid">
-                  {[
-                    { label: report.baseLabel, runId: report.base.run.id },
-                    ...report.candidates.map((cand) => ({ label: cand.label, runId: cand.detail.run.id })),
-                  ].map((side) => {
-                    const entry = transcripts[side.runId];
-                    if (!entry) return null;
-                    return (
-                      <div key={side.runId} className="compare-transcript-pane">
-                        <header><strong>{side.label}</strong></header>
-                        {entry.loading ? <p className="bench-empty">加载中…</p> : null}
-                        {entry.error ? <p className="bench-error">{entry.error}</p> : null}
-                        {entry.text !== null ? (
-                          <pre>
-                            {entry.text}
-                            {entry.truncated ? "\n…（已截断）" : ""}
-                          </pre>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : null}
-            </section>
-          ) : null}
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </>
       ) : null}
 

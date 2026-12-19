@@ -118,6 +118,8 @@ pub struct BenchmarkTask {
     pub turns: i32,
     pub steps: i32,
     pub tool_calls: i32,
+    #[serde(default)]
+    pub tool_calls_by_name: std::collections::BTreeMap<String, i32>,
     pub input_tokens: i32,
     pub output_tokens: i32,
     pub cache_read_tokens: i32,
@@ -253,6 +255,8 @@ struct SummarySession {
     steps: i32,
     #[serde(default)]
     tool_calls: i32,
+    #[serde(default)]
+    tool_calls_by_name: std::collections::BTreeMap<String, i32>,
     #[serde(default)]
     input_tokens: i32,
     #[serde(default)]
@@ -426,6 +430,14 @@ impl QueryManager {
     pub fn list_benchmark_tasks(&self, run_id: &str) -> Result<Vec<BenchmarkTask>> {
         let _lock = self.lock();
         let mut tasks = self.load_run(run_id)?.map(|doc| doc.tasks).unwrap_or_default();
+        for task in &mut tasks {
+            if task.tool_calls_by_name.is_empty() && !task.transcript_path.is_empty() {
+                let extracted = extract_tool_calls_from_transcript(Path::new(&task.transcript_path));
+                if !extracted.is_empty() {
+                    task.tool_calls_by_name = extracted;
+                }
+            }
+        }
         tasks.sort_by(|left, right| left.task_id.cmp(&right.task_id));
         Ok(tasks)
     }
@@ -552,6 +564,12 @@ impl QueryManager {
                     turns: session.map(|session| session.turns).unwrap_or(0),
                     steps: session.map(|session| session.steps).unwrap_or(0),
                     tool_calls: session.map(|session| session.tool_calls).unwrap_or(0),
+                    tool_calls_by_name: session
+                        .map(|session| session.tool_calls_by_name.clone())
+                        .filter(|map| !map.is_empty())
+                        .unwrap_or_else(|| {
+                            extract_tool_calls_from_transcript(Path::new(&task.transcript_path))
+                        }),
                     input_tokens: session.map(|session| session.input_tokens).unwrap_or(0),
                     output_tokens: session.map(|session| session.output_tokens).unwrap_or(0),
                     cache_read_tokens: session
@@ -629,6 +647,32 @@ impl QueryManager {
 }
 
 /// Generate the run id the app uses for the run document and artifact directory.
+/// Parse `transcript.json` and count `tool_call` entries by tool name.
+/// Used both at import time and as a lazy backfill for historical runs.
+fn extract_tool_calls_from_transcript(path: &Path) -> std::collections::BTreeMap<String, i32> {
+    let mut counts = std::collections::BTreeMap::new();
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return counts;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return counts;
+    };
+    let Some(entries) = value.get("entries").and_then(|v| v.as_array()) else {
+        return counts;
+    };
+    for entry in entries {
+        if entry.get("type").and_then(|v| v.as_str()) != Some("tool_call") {
+            continue;
+        }
+        if let Some(name) = entry.get("name").and_then(|v| v.as_str())
+            && !name.is_empty()
+        {
+            *counts.entry(name.to_string()).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
 pub fn new_benchmark_run_id() -> String {
     Uuid::new_v4().to_string()
 }

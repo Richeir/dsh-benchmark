@@ -109,6 +109,8 @@ pub struct BenchmarkRunStartReq {
     pub minimize: Option<bool>,
     #[serde(default)]
     pub concurrency: Option<u32>,
+    #[serde(default)]
+    pub retries: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]

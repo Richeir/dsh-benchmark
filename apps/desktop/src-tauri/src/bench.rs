@@ -111,6 +111,10 @@ fn launch_arguments(run_id: &str, request: &BenchmarkRequest, root: &Path) -> Ve
         args.push("--concurrency".to_string());
         args.push(request.concurrency.to_string());
     }
+    if request.retries > 0 {
+        args.push("--retries".to_string());
+        args.push(request.retries.to_string());
+    }
     if let Some(exe) = &request.dsh_exe {
         args.push("--exe".to_string());
         args.push(exe.to_string_lossy().into_owned());

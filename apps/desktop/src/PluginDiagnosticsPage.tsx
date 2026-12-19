@@ -561,11 +561,6 @@ export function PluginDiagnosticsPage({ platform }: PluginDiagnosticsPageProps) 
                         >
                           bundles {plugin.bundleEnabled ? "✓" : "—"}
                         </span>
-                        <span
-                          className={`diag-mini-chip ${plugin.inCordis ? "is-ok" : "is-warn"}`}
-                        >
-                          cordis {plugin.inCordis ? "✓" : "—"}
-                        </span>
                       </div>
                     </div>
                   );

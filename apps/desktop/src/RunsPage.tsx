@@ -7,6 +7,7 @@ import type {
   BenchmarkRun,
   BenchmarkRunDetail,
   BenchmarkRunEventsRes,
+  BenchmarkRunStartRes,
   BenchmarkTask,
   TestPreset,
 } from "@app/shared";
@@ -35,6 +36,15 @@ interface ParsedEvent {
   taskId?: string;
   at?: string;
   detail?: string;
+  worker?: number;
+  attempt?: number;
+  retry?: number;
+  ok?: boolean;
+  cancelled?: boolean;
+  tokens?: number;
+  passed?: number;
+  attempts?: number;
+  reason?: string;
 }
 
 function parseEvents(lines: readonly string[]): ParsedEvent[] {
@@ -49,6 +59,15 @@ function parseEvents(lines: readonly string[]): ParsedEvent[] {
           taskId: typeof record.taskId === "string" ? record.taskId : undefined,
           at: typeof record.at === "string" ? record.at : undefined,
           detail: typeof record.error === "string" ? record.error : undefined,
+          worker: typeof record.worker === "number" ? record.worker : undefined,
+          attempt: typeof record.attempt === "number" ? record.attempt : undefined,
+          retry: typeof record.retry === "number" ? record.retry : undefined,
+          ok: typeof record.ok === "boolean" ? record.ok : undefined,
+          cancelled: typeof record.cancelled === "boolean" ? record.cancelled : undefined,
+          tokens: typeof record.tokens === "number" ? record.tokens : undefined,
+          passed: typeof record.passed === "number" ? record.passed : undefined,
+          attempts: typeof record.attempts === "number" ? record.attempts : undefined,
+          reason: typeof record.reason === "string" ? record.reason : undefined,
         });
         continue;
       }
@@ -58,6 +77,172 @@ function parseEvents(lines: readonly string[]): ParsedEvent[] {
     events.push({ kind: "unparsed", detail: line });
   }
   return events;
+}
+
+type LiveTaskStatus = "pending" | "running" | "passed" | "failed" | "cancelled";
+
+interface LiveTaskEntry {
+  taskId: string;
+  status: LiveTaskStatus;
+  phase: string;
+  worker: number | null;
+  elapsedMs: number | null;
+  tokens: number | null;
+  taskDetail: BenchmarkTask | null;
+  events: ParsedEvent[];
+}
+
+const LIVE_STATUS_LABELS: Record<LiveTaskStatus, string> = {
+  pending: "排队中",
+  running: "运行中",
+  passed: "PASS",
+  failed: "FAIL",
+  cancelled: "CANCEL",
+};
+
+function parseTimestampMs(value?: string): number | null {
+  if (!value) return null;
+  const normalized = value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
+  const parsed = Date.parse(normalized);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function deriveLiveTasks(
+  selected: BenchmarkRun | null,
+  detail: BenchmarkRunDetail | null,
+  events: readonly ParsedEvent[],
+  nowMs: number,
+): LiveTaskEntry[] {
+  if (!selected) return [];
+  const detailMap = new Map<string, BenchmarkTask>();
+  for (const task of detail?.tasks ?? []) {
+    detailMap.set(task.taskId, task);
+  }
+  const orderedIds: string[] = [...selected.taskIds];
+  for (const task of detail?.tasks ?? []) {
+    if (!orderedIds.includes(task.taskId)) orderedIds.push(task.taskId);
+  }
+
+  const eventsByTask = new Map<string, ParsedEvent[]>();
+  for (const event of events) {
+    if (!event.taskId) continue;
+    const list = eventsByTask.get(event.taskId) ?? [];
+    list.push(event);
+    eventsByTask.set(event.taskId, list);
+  }
+
+  const runStillActive = selected.status === "running";
+
+  return orderedIds.map((taskId) => {
+    const taskDetail = detailMap.get(taskId) ?? null;
+    const taskEvents = eventsByTask.get(taskId) ?? [];
+
+    if (taskDetail) {
+      const status: LiveTaskStatus = taskDetail.cancelled
+        ? "cancelled"
+        : taskDetail.ok
+          ? "passed"
+          : "failed";
+      return {
+        taskId,
+        status,
+        phase: taskDetail.cancelled ? "已取消" : taskDetail.ok ? "已通过" : "验证未通过",
+        worker: taskEvents.find((e) => e.worker !== undefined)?.worker ?? null,
+        elapsedMs: taskDetail.elapsedMs,
+        tokens: taskDetail.totalTokens,
+        taskDetail,
+        events: taskEvents,
+      };
+    }
+
+    let worker: number | null = null;
+    let startedAtMs: number | null = null;
+    let endedAtMs: number | null = null;
+    let status: LiveTaskStatus = "pending";
+    let phase = runStillActive ? "排队等待" : "未执行";
+    let tokens: number | null = null;
+
+    for (const ev of taskEvents) {
+      if (ev.worker !== undefined) worker = ev.worker;
+      if (ev.tokens !== undefined) tokens = ev.tokens;
+      const ts = parseTimestampMs(ev.at);
+
+      switch (ev.kind) {
+        case "task_start":
+          if (ts !== null && startedAtMs === null) startedAtMs = ts;
+          status = "running";
+          phase = "启动中";
+          break;
+        case "attempt_start":
+          if (ts !== null && startedAtMs === null) startedAtMs = ts;
+          status = "running";
+          phase = "准备会话";
+          break;
+        case "session_created":
+          status = "running";
+          phase = "会话已创建";
+          break;
+        case "prompt_sent":
+          status = "running";
+          phase = "模型执行中";
+          break;
+        case "turn_end":
+          status = "running";
+          phase = "判卷中";
+          break;
+        case "verify":
+          status = "running";
+          phase = ev.passed ? "判卷通过" : "判卷未通过";
+          break;
+        case "attempt_error":
+          phase = "执行出错";
+          break;
+        case "attempt_retry":
+          status = "running";
+          phase = ev.retry ? `失败重试中（第 ${ev.retry} 次）` : "失败重试中";
+          break;
+        case "task_end":
+          if (ts !== null) endedAtMs = ts;
+          if (ev.cancelled) {
+            status = "cancelled";
+            phase = "已取消";
+          } else if (ev.ok) {
+            status = "passed";
+            phase = "已通过";
+          } else {
+            status = "failed";
+            phase = "未通过";
+          }
+          break;
+        default:
+          break;
+      }
+    }
+
+    if (!runStillActive && status === "running") {
+      status = selected.status === "cancelled" ? "cancelled" : "failed";
+      phase = selected.status === "cancelled" ? "已取消" : "运行中断";
+    }
+
+    let elapsedMs: number | null = null;
+    if (startedAtMs !== null) {
+      const end = endedAtMs ?? (status === "running" ? nowMs : null);
+      if (end !== null && end >= startedAtMs) {
+        elapsedMs = end - startedAtMs;
+      }
+    }
+
+    return {
+      taskId,
+      status,
+      phase,
+      worker,
+      elapsedMs,
+      tokens,
+      taskDetail: null,
+      events: taskEvents,
+    };
+  });
 }
 
 function formatDuration(ms: number | null): string {
@@ -80,16 +265,6 @@ function formatTime(value: string | null): string {
 
 function statusLabel(status: string): string {
   return STATUS_LABELS[status] ?? status;
-}
-
-function taskVerdict(task: BenchmarkTask): string {
-  if (task.cancelled) return "CANCEL";
-  return task.ok ? "PASS" : "FAIL";
-}
-
-function taskClass(task: BenchmarkTask): string {
-  if (task.cancelled) return "is-cancel";
-  return task.ok ? "is-pass" : "is-fail";
 }
 
 function eventKindTone(kind: string): string {
@@ -167,6 +342,9 @@ export function RunsPage({ platform, active = true, focusRunId }: RunsPageProps)
   const [allEvents, setAllEvents] = useState<string[] | null>(null);
   const [allEventsRunId, setAllEventsRunId] = useState<string | null>(null);
   const [loadingEvents, setLoadingEvents] = useState(false);
+  const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
+  const [rerunningTaskId, setRerunningTaskId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [batchMode, setBatchMode] = useState(false);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
@@ -272,6 +450,7 @@ export function RunsPage({ platform, active = true, focusRunId }: RunsPageProps)
     setSelectedId(id);
     setAllEvents(null);
     setAllEventsRunId(null);
+    setExpandedTaskId(null);
     setExportMessage(null);
     setExportError(null);
     setActionError(null);
@@ -324,6 +503,33 @@ export function RunsPage({ platform, active = true, focusRunId }: RunsPageProps)
       await refresh();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function rerunTask(taskId: string) {
+    if (!selected || rerunningTaskId !== null) return;
+    setRerunningTaskId(taskId);
+    setActionError(null);
+    try {
+      const response = await platform.rpc<BenchmarkRunStartRes>("benchmark_run_start", {
+        tasks: [taskId],
+        preset: selected.preset,
+        sourceHome: selected.sourceHome,
+        timeoutMs: null,
+        minimize: true,
+        concurrency: 1,
+        retries: 1,
+      });
+      selectedRef.current = response.runId;
+      setSelectedId(response.runId);
+      setAllEvents(null);
+      setAllEventsRunId(null);
+      setExpandedTaskId(null);
+      await refresh();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRerunningTaskId(null);
     }
   }
 
@@ -390,6 +596,22 @@ export function RunsPage({ platform, active = true, focusRunId }: RunsPageProps)
   const eventLines = allEventsActive ? allEvents : detail?.events ?? [];
   const parsedEvents = parseEvents(eventLines);
   const selected = runs.find((run) => run.id === selectedId) ?? null;
+
+  useEffect(() => {
+    if (selected?.status !== "running") return;
+    const timer = setInterval(() => setNowMs(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [selected?.status]);
+
+  const liveTasks = useMemo(
+    () => deriveLiveTasks(selected, detail, parsedEvents, nowMs),
+    [selected, detail, parsedEvents, nowMs],
+  );
+  const liveTotal = liveTasks.length;
+  const livePassed = liveTasks.filter((t) => t.status === "passed").length;
+  const liveFailed = liveTasks.filter((t) => t.status === "failed" || t.status === "cancelled").length;
+  const liveRunning = liveTasks.filter((t) => t.status === "running").length;
+  const liveDone = livePassed + liveFailed;
 
   const deletableIds = new Set(runs.filter((run) => run.status !== "running").map((run) => run.id));
   const validCheckedIds = checkedIds.filter((id) => deletableIds.has(id));
@@ -651,20 +873,26 @@ export function RunsPage({ platform, active = true, focusRunId }: RunsPageProps)
                 <div><span>耗时</span><strong>{formatDuration(selected.elapsedMs)}</strong></div>
                 <div><span>DSH</span><strong>{selected.appVersion ?? "—"}</strong></div>
               </div>
-              {selected.totalTasks > 0 ? (
-                <div className="bench-progress-wrap" aria-label="任务通过进度">
+              {liveTotal > 0 ? (
+                <div className="bench-progress-wrap" aria-label="任务执行进度">
                   <div className="bench-progress-bar">
                     <span
                       className="bench-progress-pass"
-                      style={{ width: `${(selected.passed / selected.totalTasks) * 100}%` }}
+                      style={{ width: `${(livePassed / liveTotal) * 100}%` }}
+                    />
+                    <span
+                      className="bench-progress-running"
+                      style={{ width: `${(liveRunning / liveTotal) * 100}%` }}
                     />
                     <span
                       className="bench-progress-fail"
-                      style={{ width: `${(selected.failed / selected.totalTasks) * 100}%` }}
+                      style={{ width: `${(liveFailed / liveTotal) * 100}%` }}
                     />
                   </div>
                   <span className="bench-progress-label">
-                    {Math.round((selected.passed / selected.totalTasks) * 100)}% 通过
+                    {selected.status === "running"
+                      ? `运行中 ${liveRunning} · 已完成 ${liveDone} / ${liveTotal}`
+                      : `${Math.round((livePassed / liveTotal) * 100)}% 通过（${livePassed}/${liveTotal}）`}
                   </span>
                 </div>
               ) : null}
@@ -683,78 +911,167 @@ export function RunsPage({ platform, active = true, focusRunId }: RunsPageProps)
 
           {selected?.error ? <p className="bench-error">{selected.error}</p> : null}
 
-          {detail?.tasks.length ? (
-            <div className="bench-task-results">
-              {detail.tasks.map((task) => (
-                <article key={task.taskId} className={`bench-result ${taskClass(task)}`}>
-                  <header className="bench-result-header">
-                    <div>
-                      <h4>{task.title || task.taskId}</h4>
-                      <p className="bench-result-meta">
-                        {task.taskId} · {formatDuration(task.elapsedMs)} · {formatTokens(task.totalTokens)} tok ·
-                        {" "}{task.turns} 轮 / {task.steps} 步
-                        {task.attempts.length > 1
-                          ? ` · ${task.passedCount}/${task.attempts.length} 次通过`
-                          : ""}
-                      </p>
-                    </div>
-                    <span className="bench-verdict">{taskVerdict(task)}</span>
-                  </header>
-                  {task.prompt ? (
-                    <details className="bench-prompt">
-                      <summary>Prompt</summary>
-                      <pre>{task.prompt}</pre>
-                    </details>
-                  ) : null}
-                  <ul className="bench-check-list">
-                    {task.verify.checks.map((check, index) => (
-                      <li key={`${check.type}-${index}`} className={check.passed ? "bench-check is-pass" : "bench-check is-fail"}>
-                        <span className="bench-check-mark">{check.passed ? "✓" : "✗"}</span>
-                        <span className="bench-check-name">{check.type}{check.path ? ` ${check.path}` : ""}</span>
-                        <span className="bench-check-detail">{check.detail}</span>
-                      </li>
-                    ))}
-                    {task.verify.checks.length === 0 ? <li className="bench-empty">没有检查记录</li> : null}
-                  </ul>
-                  {task.transcriptPath ? (
-                    <ArtifactPreview
-                      platform={platform}
-                      runId={selected?.id ?? ""}
-                      taskId={task.taskId}
-                      kind="transcript"
-                      label="Transcript"
-                    />
-                  ) : null}
-                  {task.verify.checks
-                    .filter((check) => check.path !== null && check.path !== "")
-                    .map((check, index) => (
-                      <ArtifactPreview
-                        key={`${check.type}-${check.path}-${index}`}
-                        platform={platform}
-                        runId={selected?.id ?? ""}
-                        taskId={task.taskId}
-                        kind="answer"
-                        path={check.path ?? undefined}
-                        label={`文件预览 ${check.path ?? ""}`}
-                      />
-                    ))}
-                  {task.error ? <p className="bench-error">{task.error}</p> : null}
-                  <details className="bench-paths">
-                    <summary>路径</summary>
-                    <pre>{[
-                      `workspace: ${task.workspace}`,
-                      `session: ${task.sessionPath ?? "—"}`,
-                      `transcript: ${task.transcriptPath || "—"}`,
-                    ].join("\n")}</pre>
-                  </details>
-                </article>
-              ))}
+          {liveTasks.length > 0 ? (
+            <div className="bench-live-board" aria-label="任务执行状态">
+              {liveTasks.map((entry) => {
+                const isExpanded = expandedTaskId === entry.taskId;
+                const task = entry.taskDetail;
+                return (
+                  <article
+                    key={entry.taskId}
+                    className={`bench-live-card is-${entry.status}${isExpanded ? " is-expanded" : ""}`}
+                  >
+                    <button
+                      type="button"
+                      className="bench-live-card-head"
+                      aria-expanded={isExpanded}
+                      onClick={() =>
+                        setExpandedTaskId((prev) => (prev === entry.taskId ? null : entry.taskId))
+                      }
+                    >
+                      <span className={`bench-live-status is-${entry.status}`}>
+                        <span className="bench-live-dot" aria-hidden="true" />
+                        <span>{LIVE_STATUS_LABELS[entry.status]}</span>
+                      </span>
+
+                      <span className="bench-live-main">
+                        <span className="bench-live-title">
+                          {task?.title ? `${task.title} · ` : ""}
+                          <span className="bench-live-id">{entry.taskId}</span>
+                        </span>
+                        <span className="bench-live-meta">
+                          {entry.phase}
+                          {entry.worker !== null ? (
+                            <span className="bench-live-worker">Worker #{entry.worker}</span>
+                          ) : null}
+                          {task ? ` · ${task.turns} 轮 / ${task.steps} 步` : null}
+                          {task && task.attempts.length > 1
+                            ? ` · ${task.passedCount}/${task.attempts.length} 次通过`
+                            : null}
+                        </span>
+                      </span>
+
+                      <span className="bench-live-metrics">
+                        <span className="bench-live-metric">{formatDuration(entry.elapsedMs)}</span>
+                        {entry.tokens !== null ? (
+                          <span className="bench-live-metric is-dim">{formatTokens(entry.tokens)} tok</span>
+                        ) : null}
+                        {selected &&
+                        selected.status !== "running" &&
+                        (entry.status === "failed" || entry.status === "cancelled") ? (
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            className="ghost-button bench-rerun-btn"
+                            aria-disabled={rerunningTaskId !== null}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (rerunningTaskId === null) void rerunTask(entry.taskId);
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                if (rerunningTaskId === null) void rerunTask(entry.taskId);
+                              }
+                            }}
+                          >
+                            {rerunningTaskId === entry.taskId ? "启动中…" : "重跑"}
+                          </span>
+                        ) : null}
+                      </span>
+
+                      <span className={`bench-live-chevron${isExpanded ? " is-open" : ""}`} aria-hidden="true">
+                        ▸
+                      </span>
+                    </button>
+
+                    {isExpanded ? (
+                      <div className="bench-live-task-detail">
+                        {task ? (
+                          <>
+                            {task.prompt ? (
+                              <details className="bench-prompt">
+                                <summary>Prompt</summary>
+                                <pre>{task.prompt}</pre>
+                              </details>
+                            ) : null}
+                            <ul className="bench-check-list">
+                              {task.verify.checks.map((check, index) => (
+                                <li
+                                  key={`${check.type}-${index}`}
+                                  className={check.passed ? "bench-check is-pass" : "bench-check is-fail"}
+                                >
+                                  <span className="bench-check-mark">{check.passed ? "✓" : "✗"}</span>
+                                  <span className="bench-check-name">
+                                    {check.type}
+                                    {check.path ? ` ${check.path}` : ""}
+                                  </span>
+                                  <span className="bench-check-detail">{check.detail}</span>
+                                </li>
+                              ))}
+                              {task.verify.checks.length === 0 ? (
+                                <li className="bench-empty">没有检查记录</li>
+                              ) : null}
+                            </ul>
+                            {task.transcriptPath ? (
+                              <ArtifactPreview
+                                platform={platform}
+                                runId={selected?.id ?? ""}
+                                taskId={task.taskId}
+                                kind="transcript"
+                                label="Transcript"
+                              />
+                            ) : null}
+                            {task.verify.checks
+                              .filter((check) => check.path !== null && check.path !== "")
+                              .map((check, index) => (
+                                <ArtifactPreview
+                                  key={`${check.type}-${check.path}-${index}`}
+                                  platform={platform}
+                                  runId={selected?.id ?? ""}
+                                  taskId={task.taskId}
+                                  kind="answer"
+                                  path={check.path ?? undefined}
+                                  label={`文件预览 ${check.path ?? ""}`}
+                                />
+                              ))}
+                            {task.error ? <p className="bench-error">{task.error}</p> : null}
+                            <details className="bench-paths">
+                              <summary>路径</summary>
+                              <pre>
+                                {[
+                                  `workspace: ${task.workspace}`,
+                                  `session: ${task.sessionPath ?? "—"}`,
+                                  `transcript: ${task.transcriptPath || "—"}`,
+                                ].join("\n")}
+                              </pre>
+                            </details>
+                          </>
+                        ) : entry.events.length > 0 ? (
+                          <ul className="bench-event-list">
+                            {entry.events.map((ev, idx) => (
+                              <li key={`${ev.at ?? idx}-${idx}`} className={`bench-event-row ${eventKindTone(ev.kind)}`}>
+                                <span className="bench-event-kind">{ev.kind}</span>
+                                <span className="bench-event-detail">
+                                  {ev.detail ?? (ev.worker ? `Worker #${ev.worker}` : ev.reason ?? "—")}
+                                </span>
+                                <span className="bench-event-time">{formatTime(ev.at ?? null)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="bench-empty">该任务正在排队等待空闲 Worker，暂无事件记录。</p>
+                        )}
+                      </div>
+                    ) : null}
+                  </article>
+                );
+              })}
             </div>
           ) : (
             <p className="bench-empty">
-              {selected?.status === "running"
-                ? "运行中；任务结果会在 runner 结束后导入。"
-                : selected ? "没有任务结果" : "选择左侧运行记录查看详情。"}
+              {selected ? "没有任务结果" : "选择左侧运行记录查看详情。"}
             </p>
           )}
 
