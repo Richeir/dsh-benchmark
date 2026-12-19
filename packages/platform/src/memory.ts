@@ -25,7 +25,7 @@ export function createMemoryPlatform(): Platform {
   const seededPresets: TestPreset[] = [
     {
       id: "default",
-      name: "默认预设",
+      name: "DSH 默认",
       agentMode: "standard",
       permission: "full",
       terminalVersion: "powershell5",
@@ -37,7 +37,7 @@ export function createMemoryPlatform(): Platform {
     },
     {
       id: "default-ptc",
-      name: "默认 PTC",
+      name: "DSH（PTC）",
       agentMode: "ptc",
       permission: "full",
       terminalVersion: "powershell5",
@@ -78,8 +78,8 @@ export function createMemoryPlatform(): Platform {
 
   function presetSortRank(preset: TestPreset): number {
     if (preset.isDefault) {
-      if (preset.name === "默认预设") return 0;
-      if (preset.name === "默认 PTC") return 1;
+      if (preset.name === "DSH 默认") return 0;
+      if (preset.name === "DSH（PTC）") return 1;
       return 2;
     }
     return 3;

@@ -9,6 +9,7 @@ import type {
 } from "@app/shared";
 import {
   buildMultiPairedReport,
+  formatCreditsUsd,
   formatMultiReportMarkdown,
   reportFileName,
   type CompareChangeKind,
@@ -82,10 +83,6 @@ function renderSignedPct(pct: number | null) {
 
 function checkKey(check: BenchmarkCheck): string {
   return check.path ? `${check.type} ${check.path}` : check.type;
-}
-
-function isShaConfigKey(key: string): boolean {
-  return key === "profilePatchSha" || key === "profileCordisSha" || key === "dshBuild";
 }
 
 export function ReportsPage({ platform, active = true }: ReportsPageProps) {
@@ -550,6 +547,7 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                 <div><span>总 Token</span><strong className="mono">{formatGrouped(report.baseTotals.tokens)}</strong></div>
                 <div><span>总耗时</span><strong className="mono">{formatSeconds(report.baseTotals.durationMs)}</strong></div>
                 <div><span>步数 / 调用</span><strong className="mono">{report.baseTotals.steps} / {report.baseTotals.toolCalls}</strong></div>
+                <div><span>估算 Credits</span><strong className="mono">{formatCreditsUsd(report.baseTotals.creditsUsd)}</strong></div>
               </div>
             </article>
 
@@ -586,6 +584,15 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                       {totals.candSteps} / {totals.candToolCalls} {renderSignedPct(totals.stepsPct)}
                     </strong>
                   </div>
+                  <div>
+                    <span>估算 Credits（闲时）</span>
+                    <strong className="mono">
+                      {formatCreditsUsd(totals.candCreditsUsd)} {renderSignedPct(totals.creditsPct)}
+                      {totals.creditsSavedUsd > 0 ? (
+                        <span className="report-mini-fix"> 省 {formatCreditsUsd(totals.creditsSavedUsd)}</span>
+                      ) : null}
+                    </strong>
+                  </div>
                 </div>
               </article>
             ))}
@@ -617,7 +624,7 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                       <th>{row.label}</th>
                       {row.values.map((val, idx) => (
                         <td key={`${row.key}-${idx}`}>
-                          {isShaConfigKey(row.key) ? <code>{val}</code> : <span>{val}</span>}
+                          <span>{val}</span>
                         </td>
                       ))}
                     </tr>
@@ -830,67 +837,170 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
             <header className="check-card-header">
               <div>
                 <h3>Per-task bucket detail · Token 桶明细</h3>
-                <p className="check-card-subtitle">按 input / output / cache read 拆分对比（单位：tokens）</p>
+                <p className="check-card-subtitle">
+                  按 input / output / cache read 拆分对比，并按 DeepSeek-Flash 闲时价（未命中 $0.15/M · 缓存命中 $0.003/M · 输出 $0.60/M）估算 Credits
+                </p>
               </div>
             </header>
             <div className="compare-table-wrap">
-              <table className="report-table">
-                <thead>
-                  <tr>
-                    <th>task</th>
-                    <th>{report.baseLabel} (in / out / cache)</th>
-                    {report.candidates.map((cand) => (
-                      <th key={cand.detail.run.id}>{cand.label} (in / out / cache)</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.rows.map((row) => (
-                    <tr key={row.taskId}>
-                      <td><code>{row.taskId}</code></td>
-                      <td className="mono">
-                        {row.baseTask
-                          ? `${formatGrouped(row.baseBuckets.input)} / ${formatGrouped(row.baseBuckets.output)} / ${formatGrouped(row.baseBuckets.cacheRead)}`
-                          : "—"}
-                      </td>
-                      {row.candCells.map((cell, idx) => (
-                        <td key={`${row.taskId}-b-${idx}`} className="mono">
-                          {cell.task ? (
-                            <div className="report-multi-cell">
-                              <span>
+              {report.candidates.length === 1 ? (
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th>task</th>
+                      <th>{report.baseLabel} (in / out / cache)</th>
+                      <th>{report.candidates[0].label} (in / out / cache)</th>
+                      <th>Credits (base→cand · 节省)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.rows.map((row) => {
+                      const cell = row.candCells[0];
+                      return (
+                        <tr key={row.taskId}>
+                          <td><code>{row.taskId}</code></td>
+                          <td className="mono">
+                            {row.baseTask
+                              ? `${formatGrouped(row.baseBuckets.input)} / ${formatGrouped(row.baseBuckets.output)} / ${formatGrouped(row.baseBuckets.cacheRead)}`
+                              : "—"}
+                          </td>
+                          <td className="mono">
+                            {cell.task ? (
+                              <>
                                 {formatGrouped(cell.buckets.input.cand)} {renderSignedPct(cell.buckets.input.pct)}
                                 {" / "}
                                 {formatGrouped(cell.buckets.output.cand)} {renderSignedPct(cell.buckets.output.pct)}
                                 {" / "}
                                 {formatGrouped(cell.buckets.cacheRead.cand)} {renderSignedPct(cell.buckets.cacheRead.pct)}
+                              </>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td className="mono">
+                            {formatCreditsUsd(row.baseCreditsUsd)} → {formatCreditsUsd(cell.creditsUsd)}{" "}
+                            {renderSignedPct(cell.creditsPct)}
+                            {cell.creditsSavedUsd !== null && cell.creditsSavedUsd > 0 ? (
+                              <span className="report-mini-fix"> · 省 {formatCreditsUsd(cell.creditsSavedUsd)}</span>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    <tr className="report-total-row">
+                      <td><strong>TOTAL</strong></td>
+                      <td className="mono">
+                        <strong>
+                          {formatGrouped(report.baseTotals.buckets.input)} / {formatGrouped(report.baseTotals.buckets.output)} / {formatGrouped(report.baseTotals.buckets.cacheRead)}
+                        </strong>
+                      </td>
+                      <td className="mono">
+                        <strong>{formatGrouped(report.candidateTotals[0].buckets.input.cand)}</strong>{" "}
+                        {renderSignedPct(report.candidateTotals[0].buckets.input.pct)}
+                        {" / "}
+                        <strong>{formatGrouped(report.candidateTotals[0].buckets.output.cand)}</strong>{" "}
+                        {renderSignedPct(report.candidateTotals[0].buckets.output.pct)}
+                        {" / "}
+                        <strong>{formatGrouped(report.candidateTotals[0].buckets.cacheRead.cand)}</strong>{" "}
+                        {renderSignedPct(report.candidateTotals[0].buckets.cacheRead.pct)}
+                      </td>
+                      <td className="mono">
+                        <strong>
+                          {formatCreditsUsd(report.candidateTotals[0].baseCreditsUsd)} → {formatCreditsUsd(report.candidateTotals[0].candCreditsUsd)}
+                        </strong>{" "}
+                        {renderSignedPct(report.candidateTotals[0].creditsPct)}
+                        {report.candidateTotals[0].creditsSavedUsd > 0 ? (
+                          <span className="report-mini-fix"> · 省 {formatCreditsUsd(report.candidateTotals[0].creditsSavedUsd)}</span>
+                        ) : null}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              ) : (
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th>task</th>
+                      <th>{report.baseLabel} (in / out / cache)</th>
+                      {report.candidates.map((cand) => (
+                        <th key={cand.detail.run.id}>{cand.label} (in / out / cache)</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.rows.map((row) => (
+                      <tr key={row.taskId}>
+                        <td><code>{row.taskId}</code></td>
+                        <td className="mono">
+                          {row.baseTask ? (
+                            <div className="report-multi-cell">
+                              <span>
+                                {formatGrouped(row.baseBuckets.input)} / {formatGrouped(row.baseBuckets.output)} / {formatGrouped(row.baseBuckets.cacheRead)}
                               </span>
+                              <span className="dim-text">Credits: {formatCreditsUsd(row.baseCreditsUsd)}</span>
                             </div>
                           ) : (
                             "—"
                           )}
                         </td>
+                        {row.candCells.map((cell, idx) => (
+                          <td key={`${row.taskId}-b-${idx}`} className="mono">
+                            {cell.task ? (
+                              <div className="report-multi-cell">
+                                <span>
+                                  {formatGrouped(cell.buckets.input.cand)} {renderSignedPct(cell.buckets.input.pct)}
+                                  {" / "}
+                                  {formatGrouped(cell.buckets.output.cand)} {renderSignedPct(cell.buckets.output.pct)}
+                                  {" / "}
+                                  {formatGrouped(cell.buckets.cacheRead.cand)} {renderSignedPct(cell.buckets.cacheRead.pct)}
+                                </span>
+                                <span className="dim-text">
+                                  Credits: {formatCreditsUsd(cell.creditsUsd)} {renderSignedPct(cell.creditsPct)}
+                                  {cell.creditsSavedUsd !== null && cell.creditsSavedUsd > 0 ? (
+                                    <span className="report-mini-fix"> · 省 {formatCreditsUsd(cell.creditsSavedUsd)}</span>
+                                  ) : null}
+                                </span>
+                              </div>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                    <tr className="report-total-row">
+                      <td><strong>TOTAL</strong></td>
+                      <td className="mono">
+                        <div className="report-multi-cell">
+                          <strong>
+                            {formatGrouped(report.baseTotals.buckets.input)} / {formatGrouped(report.baseTotals.buckets.output)} / {formatGrouped(report.baseTotals.buckets.cacheRead)}
+                          </strong>
+                          <span className="dim-text">Credits: {formatCreditsUsd(report.baseTotals.creditsUsd)}</span>
+                        </div>
+                      </td>
+                      {report.candidateTotals.map((totals) => (
+                        <td key={`total-${totals.label}`} className="mono">
+                          <div className="report-multi-cell">
+                            <span>
+                              <strong>{formatGrouped(totals.buckets.input.cand)}</strong> {renderSignedPct(totals.buckets.input.pct)}
+                              {" / "}
+                              <strong>{formatGrouped(totals.buckets.output.cand)}</strong> {renderSignedPct(totals.buckets.output.pct)}
+                              {" / "}
+                              <strong>{formatGrouped(totals.buckets.cacheRead.cand)}</strong> {renderSignedPct(totals.buckets.cacheRead.pct)}
+                            </span>
+                            <span className="dim-text">
+                              Credits: <strong>{formatCreditsUsd(totals.candCreditsUsd)}</strong> {renderSignedPct(totals.creditsPct)}
+                              {totals.creditsSavedUsd > 0 ? (
+                                <span className="report-mini-fix"> · 省 {formatCreditsUsd(totals.creditsSavedUsd)}</span>
+                              ) : null}
+                            </span>
+                          </div>
+                        </td>
                       ))}
                     </tr>
-                  ))}
-                  <tr className="report-total-row">
-                    <td><strong>TOTAL</strong></td>
-                    <td className="mono">
-                      <strong>
-                        {formatGrouped(report.baseTotals.buckets.input)} / {formatGrouped(report.baseTotals.buckets.output)} / {formatGrouped(report.baseTotals.buckets.cacheRead)}
-                      </strong>
-                    </td>
-                    {report.candidateTotals.map((totals) => (
-                      <td key={`total-${totals.label}`} className="mono">
-                        <strong>{formatGrouped(totals.buckets.input.cand)}</strong> {renderSignedPct(totals.buckets.input.pct)}
-                        {" / "}
-                        <strong>{formatGrouped(totals.buckets.output.cand)}</strong> {renderSignedPct(totals.buckets.output.pct)}
-                        {" / "}
-                        <strong>{formatGrouped(totals.buckets.cacheRead.cand)}</strong> {renderSignedPct(totals.buckets.cacheRead.pct)}
-                      </td>
-                    ))}
-                  </tr>
-                </tbody>
-              </table>
+                  </tbody>
+                </table>
+              )}
             </div>
           </section>
 

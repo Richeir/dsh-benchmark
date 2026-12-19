@@ -368,6 +368,11 @@ export function BenchmarksPage({ platform, active = true, onRunStarted }: Benchm
                       {selectedPreset?.isDefault ? (
                         <span className="baseline-tag">基准</span>
                       ) : null}
+                      {selectedPreset?.plugins.map((plugin) => (
+                        <span key={plugin} className="plugin-tag">
+                          {plugin}
+                        </span>
+                      ))}
                       <span className="preset-picker-name">
                         {selectedPreset?.name ?? (preset || "请选择预设")}
                       </span>
@@ -415,6 +420,11 @@ export function BenchmarksPage({ platform, active = true, onRunStarted }: Benchm
                                   {item.isDefault ? (
                                     <span className="baseline-tag">基准</span>
                                   ) : null}
+                                  {item.plugins.map((plugin) => (
+                                    <span key={plugin} className="plugin-tag">
+                                      {plugin}
+                                    </span>
+                                  ))}
                                   <span className="preset-picker-option-name">{item.name}</span>
                                 </span>
                                 <span className="preset-picker-option-meta">

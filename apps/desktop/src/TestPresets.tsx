@@ -321,7 +321,18 @@ export function TestPresets({ platform }: TestPresetsProps) {
                 >
                   <span className="preset-item-head">
                     <span className="preset-name">{preset.name}</span>
-                    {preset.isDefault ? <span className="preset-baseline-badge">基准</span> : null}
+                    {preset.isDefault || preset.plugins.length > 0 ? (
+                      <span className="preset-item-badges">
+                        {preset.isDefault ? (
+                          <span className="preset-baseline-badge">基准</span>
+                        ) : null}
+                        {preset.plugins.map((plugin) => (
+                          <span key={plugin} className="plugin-tag">
+                            {plugin}
+                          </span>
+                        ))}
+                      </span>
+                    ) : null}
                   </span>
                   <span className="preset-summary">
                     {AGENT_LABELS[preset.agentMode] ?? preset.agentMode} ·{" "}
@@ -379,6 +390,11 @@ export function TestPresets({ platform }: TestPresetsProps) {
                           <PencilIcon />
                         </button>
                       )}
+                      {activePreset.plugins.map((plugin) => (
+                        <span key={plugin} className="plugin-tag">
+                          {plugin}
+                        </span>
+                      ))}
                     </>
                   )}
                 </div>

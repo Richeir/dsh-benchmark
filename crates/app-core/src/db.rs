@@ -130,8 +130,10 @@ fn changes_path(root: &Path) -> PathBuf {
     root.join("changes.jsonl")
 }
 
-const BASELINE_STANDARD_NAME: &str = "默认预设";
-const BASELINE_PTC_NAME: &str = "默认 PTC";
+const BASELINE_STANDARD_NAME: &str = "DSH 默认";
+const LEGACY_BASELINE_STANDARD_NAME: &str = "默认预设";
+const BASELINE_PTC_NAME: &str = "DSH（PTC）";
+const LEGACY_BASELINE_PTC_NAME: &str = "默认 PTC";
 
 fn seed_preset(
     name: &str,
@@ -307,17 +309,22 @@ impl QueryManager {
             let now = utc_now();
             let mut dirty = false;
 
-            let baselines: [(&str, &str); 2] = [
-                (BASELINE_STANDARD_NAME, "standard"),
-                (BASELINE_PTC_NAME, "ptc"),
+            let baselines: [(&str, &str, &str); 2] = [
+                (
+                    BASELINE_STANDARD_NAME,
+                    LEGACY_BASELINE_STANDARD_NAME,
+                    "standard",
+                ),
+                (BASELINE_PTC_NAME, LEGACY_BASELINE_PTC_NAME, "ptc"),
             ];
-            for (name, agent_mode) in baselines {
+            for (name, legacy_name, agent_mode) in baselines {
                 if let Some(existing) = presets_doc
                     .presets
                     .iter_mut()
-                    .find(|preset| preset.name == name)
+                    .find(|preset| preset.name == name || preset.name == legacy_name)
                 {
-                    if !existing.is_default {
+                    if existing.name != name || !existing.is_default {
+                        existing.name = name.to_string();
                         existing.is_default = true;
                         existing.updated_at = now.clone();
                         dirty = true;
@@ -572,9 +579,9 @@ mod tests {
         database.bootstrap().expect("second bootstrap");
         let presets = database.list_test_presets().expect("presets");
         assert_eq!(presets.len(), 4);
-        assert_eq!(presets[0].name, "默认预设");
+        assert_eq!(presets[0].name, "DSH 默认");
         assert!(presets[0].is_default);
-        assert_eq!(presets[1].name, "默认 PTC");
+        assert_eq!(presets[1].name, "DSH（PTC）");
         assert!(presets[1].is_default);
         assert!(!presets[2].is_default);
         assert!(!presets[3].is_default);
@@ -637,8 +644,10 @@ mod tests {
         let listed = database.list_test_presets().expect("presets");
         assert_eq!(listed.len(), 3);
         assert_eq!(listed[0].id, "std");
+        assert_eq!(listed[0].name, "DSH 默认");
         assert!(listed[0].is_default);
         assert_eq!(listed[1].id, "ptc");
+        assert_eq!(listed[1].name, "DSH（PTC）");
         assert!(listed[1].is_default);
         assert_eq!(listed[2].id, "ops-ptc");
         assert!(!listed[2].is_default);

@@ -546,12 +546,12 @@ export function RunsPage({ platform, active = true, focusRunId }: RunsPageProps)
                     ) : null}
                     <span className={`bench-status is-${run.status}`}>{statusLabel(run.status)}</span>
                     <span className="bench-run-main">
-                      <span className="bench-run-tasks-row">
-                        <span className="bench-run-tasks">{run.taskIds.join(" · ") || "—"}</span>
-                        {isBaselineRun(run, baselineNames) ? (
+                      {isBaselineRun(run, baselineNames) ? (
+                        <span className="bench-run-badge-row">
                           <span className="baseline-tag">基准测试</span>
-                        ) : null}
-                      </span>
+                        </span>
+                      ) : null}
+                      <span className="bench-run-tasks">{run.taskIds.join(" · ") || "—"}</span>
                       <span className="bench-run-meta">
                         {run.model ?? "模型未知"} · {runPresetDisplayName(run)} · {run.passed}/{run.totalTasks} · {formatDuration(run.elapsedMs)}
                       </span>

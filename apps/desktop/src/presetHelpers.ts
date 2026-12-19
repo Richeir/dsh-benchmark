@@ -2,6 +2,9 @@ import type { BenchmarkRun, TestPreset } from "@app/shared";
 
 /** Built-in baseline preset names recognized even before presets finish loading. */
 export const KNOWN_BASELINE_PRESET_NAMES: ReadonlySet<string> = new Set([
+  "DSH 默认",
+  "DSH（PTC）",
+  "DSH (PTC)",
   "默认预设",
   "默认 PTC",
   "PTC 模式",
@@ -28,7 +31,7 @@ export function isBaselineRun(run: BenchmarkRun, baselineNames: ReadonlySet<stri
 /** Display name for a run's preset. */
 export function runPresetDisplayName(run: BenchmarkRun): string {
   const name = run.preset?.trim() ?? "";
-  return name === "" ? "默认预设" : name;
+  return name === "" ? "DSH 默认" : name;
 }
 
 /**

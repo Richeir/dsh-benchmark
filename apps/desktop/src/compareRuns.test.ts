@@ -5,7 +5,9 @@ import {
   buildPairedReport,
   buildRunComparison,
   computeDelta,
+  estimateCreditsUsd,
   formatComparisonMarkdown,
+  formatCreditsUsd,
   formatDshOpsReportMarkdown,
   formatMultiReportMarkdown,
   reportFileName,
@@ -293,5 +295,19 @@ describe("buildMultiPairedReport & formatMultiReportMarkdown", () => {
     expect(md).toContain("DSH-OPS (PTC)");
     expect(md).toContain("## Per-task pairs · 默认预设 (Base) vs DSH-OPS 默认");
     expect(md).toContain("## Per-task pairs · 默认预设 (Base) vs DSH-OPS (PTC)");
+    expect(md).toContain("credits (DeepSeek-Flash 闲时)");
+  });
+
+  test("estimates DeepSeek-Flash off-peak credits accurately and clamps cache hits", () => {
+    // 1M input with 400K cache hit (600K miss * $0.15 + 400K hit * $0.003) + 100K output * $0.60
+    const usd = estimateCreditsUsd(1_000_000, 100_000, 400_000);
+    expect(usd).toBeCloseTo(0.09 + 0.0012 + 0.06, 8);
+    expect(formatCreditsUsd(usd)).toBe("$0.151");
+    expect(formatCreditsUsd(0.0042)).toBe("$0.0042");
+    expect(formatCreditsUsd(null)).toBe("—");
+
+    // Cache hit larger than input should not yield negative miss cost
+    const clamped = estimateCreditsUsd(100_000, 0, 500_000);
+    expect(clamped).toBeCloseTo(0.0003, 8);
   });
 });

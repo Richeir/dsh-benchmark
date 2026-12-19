@@ -996,6 +996,40 @@ button {
   box-shadow: 0 0 6px var(--baseline-border);
 }
 
+.plugin-tag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+  border-radius: 999px;
+  background: var(--accent-dim);
+  color: var(--accent-bright);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.plugin-tag::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent-bright);
+  box-shadow: 0 0 6px var(--accent-glow);
+}
+
+.preset-item-badges {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
 .preset-readonly-pill {
   padding: 4px 10px;
   border: 1px solid var(--border);
@@ -3267,18 +3301,11 @@ button {
 
 /* RunsPage baseline tag row */
 
-.bench-run-tasks-row {
+.bench-run-badge-row {
   display: flex;
-  min-width: 0;
   align-items: center;
   gap: 6px;
-}
-
-.bench-run-tasks-row .bench-run-tasks {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  margin-bottom: 2px;
 }
 
 /* ReportsPage modal pickers & multi-candidate layout */

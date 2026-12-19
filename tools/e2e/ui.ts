@@ -91,7 +91,7 @@ async function main(): Promise<number> {
 
     // Every menu navigates (breadcrumb) and renders its page.
     const pages: readonly (readonly [string, string])[] = [
-      ["测试预设", "默认预设"],
+      ["测试预设", "DSH 默认"],
       ["性能测试", "基准运行需要 Tauri 桌面宿主"],
       ["环境诊断", "系统测试状态"],
       ["运行记录", "浏览器预览不读取运行历史"],
