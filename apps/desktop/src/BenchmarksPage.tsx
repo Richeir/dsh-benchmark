@@ -1,22 +1,36 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Platform } from "@app/platform";
 import type {
   BenchmarkProfileInspect,
   BenchmarkRunStartRes,
   BenchmarkSettings,
   BenchmarkTaskCatalogItem,
+  ModelPayload,
+  TestPreset,
 } from "@app/shared";
 
 interface BenchmarksPageProps {
   platform: Platform;
+  active?: boolean;
   onRunStarted?: (runId: string) => void;
 }
 
-const PRESET_OPTIONS = [
-  { value: "OPS (PTC)", label: "OPS (PTC)" },
-  { value: "PTC 模式", label: "PTC 模式" },
-  { value: "", label: "默认（当前 seat）" },
-] as const;
+const AGENT_LABELS: Record<string, string> = {
+  standard: "标准模式",
+  ptc: "PTC 模式",
+  "ops-ptc": "OPS (PTC)",
+};
+
+const PERMISSION_LABELS: Record<string, string> = {
+  workspace: "工作区修改",
+  full: "完全权限",
+};
+
+const TERMINAL_LABELS: Record<string, string> = {
+  powershell5: "PowerShell 5",
+  powershell7: "PowerShell 7",
+  niubash: "niubash",
+};
 
 const COST_DISMISS_STORAGE_KEY = "dsh-benchmark:cost-confirm-dismiss-until";
 const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -40,13 +54,26 @@ function dismissCostConfirmForOneWeek(): void {
   }
 }
 
-export function BenchmarksPage({ platform, onRunStarted }: BenchmarksPageProps) {
+function presetSummary(preset: TestPreset): string {
+  return [
+    AGENT_LABELS[preset.agentMode] ?? preset.agentMode,
+    PERMISSION_LABELS[preset.permission] ?? preset.permission,
+    TERMINAL_LABELS[preset.terminalVersion] ?? preset.terminalVersion,
+  ].join(" · ");
+}
+
+export function BenchmarksPage({ platform, active = true, onRunStarted }: BenchmarksPageProps) {
   const enabled = platform.capabilities.benchmark;
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [catalog, setCatalog] = useState<BenchmarkTaskCatalogItem[]>([]);
   const [tasks, setTasks] = useState<string[]>([]);
-  const [preset, setPreset] = useState("OPS (PTC)");
+  const [presets, setPresets] = useState<TestPreset[]>([]);
+  const [preset, setPreset] = useState("");
+  const [presetMenuOpen, setPresetMenuOpen] = useState(false);
+  const presetPickerRef = useRef<HTMLDivElement>(null);
+  const defaultPresetRef = useRef<string | null>(null);
+
   const [timeoutSeconds, setTimeoutSeconds] = useState("");
   const [sourceHome, setSourceHome] = useState("");
   const [minimize, setMinimize] = useState(true);
@@ -59,29 +86,91 @@ export function BenchmarksPage({ platform, onRunStarted }: BenchmarksPageProps) 
   const [inspecting, setInspecting] = useState(false);
   const [inspectError, setInspectError] = useState<string | null>(null);
 
+  const refreshPresets = useCallback(async () => {
+    try {
+      const loaded = await platform.rpc<TestPreset[]>("test_preset_list");
+      setPresets(loaded);
+      setPreset((current) => {
+        if (current && loaded.some((item) => item.name === current)) return current;
+        const preferred = defaultPresetRef.current;
+        if (preferred && loaded.some((item) => item.name === preferred)) return preferred;
+        return loaded[0]?.name ?? "";
+      });
+    } catch {
+      // Errors loading presets are surfaced alongside catalog load failures.
+    }
+  }, [platform]);
+
   useEffect(() => {
     if (!enabled) return;
-    let active = true;
+    let cancelled = false;
     Promise.all([
       platform.rpc<BenchmarkTaskCatalogItem[]>("benchmark_task_catalog"),
       platform.rpc<BenchmarkSettings>("benchmark_settings_get"),
+      platform.rpc<TestPreset[]>("test_preset_list"),
     ])
-      .then(([items, saved]) => {
-        if (!active) return;
+      .then(([items, saved, loadedPresets]) => {
+        if (cancelled) return;
         setCatalog(items);
-        setPreset(saved.defaultPreset ?? "OPS (PTC)");
+        setPresets(loadedPresets);
+        defaultPresetRef.current = saved.defaultPreset;
+        const preferred = saved.defaultPreset;
+        const initialPreset =
+          preferred && loadedPresets.some((p) => p.name === preferred)
+            ? preferred
+            : (loadedPresets[0]?.name ?? "");
+        setPreset(initialPreset);
         setTimeoutSeconds(
           saved.defaultTimeoutMs === null ? "" : String(Math.round(saved.defaultTimeoutMs / 1000)),
         );
         setSourceHome(saved.sourceHome ?? "");
       })
       .catch((error) => {
-        if (active) setLoadError(error instanceof Error ? error.message : String(error));
+        if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error));
       });
     return () => {
-      active = false;
+      cancelled = true;
     };
   }, [enabled, platform]);
+
+  // Refresh the preset list every time the user navigates back to this page.
+  useEffect(() => {
+    if (!enabled || !active) return;
+    void refreshPresets();
+  }, [enabled, active, refreshPresets]);
+
+  // Live-refresh when presets change in another tab/window/store write.
+  useEffect(() => {
+    if (!enabled) return;
+    return platform.listen<ModelPayload[]>("model_writes", (payloads) => {
+      if (Array.isArray(payloads) && payloads.some((p) => p?.model?.modelType === "test_preset")) {
+        void refreshPresets();
+      }
+    });
+  }, [enabled, platform, refreshPresets]);
+
+  // Close custom preset dropdown on outside click or Escape.
+  useEffect(() => {
+    if (!presetMenuOpen) return;
+    function onPointerDown(event: MouseEvent) {
+      if (presetPickerRef.current && !presetPickerRef.current.contains(event.target as Node)) {
+        setPresetMenuOpen(false);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setPresetMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [presetMenuOpen]);
+
+  const selectedPreset = presets.find((item) => item.name === preset) ?? null;
 
   function toggleTask(id: string) {
     setTasks((current) =>
@@ -196,151 +285,222 @@ export function BenchmarksPage({ platform, onRunStarted }: BenchmarksPageProps) 
           requestStartRun();
         }}
       >
-          <section className="check-card bench-card" aria-label="选择评测任务">
-            <header className="check-card-header bench-task-card-header">
-              <div>
-                <h3>选择评测任务</h3>
-                <p className="check-card-subtitle">
-                  已选 {tasks.length} / {catalog.length} 个确定性基准任务
-                </p>
+        <section className="check-card bench-card" aria-label="选择评测任务">
+          <header className="check-card-header bench-task-card-header">
+            <div>
+              <h3>选择评测任务</h3>
+              <p className="check-card-subtitle">
+                已选 {tasks.length} / {catalog.length} 个确定性基准任务
+              </p>
+            </div>
+            <div className="bench-inline-actions">
+              <button
+                type="button"
+                className="ghost-button"
+                onClick={() => setTasks(catalog.map((task) => task.id))}
+              >
+                全选
+              </button>
+              <button type="button" className="ghost-button" onClick={() => setTasks([])}>
+                清空
+              </button>
+            </div>
+          </header>
+
+          <div className="bench-task-grid">
+            {catalog.map((task) => {
+              const checked = tasks.includes(task.id);
+              return (
+                <label
+                  key={task.id}
+                  className={checked ? "bench-task-card is-selected" : "bench-task-card"}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleTask(task.id)}
+                  />
+                  <span className="bench-task-card-body">
+                    <span className="bench-task-id">{task.id}</span>
+                    <span className="bench-task-title" title={task.title}>
+                      {task.title}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+          {catalog.length === 0 ? (
+            <p className="bench-empty">任务目录为空；Tauri 宿主未返回 bench/tasks。</p>
+          ) : null}
+        </section>
+
+        <section className="check-card bench-card" aria-label="运行参数与启动">
+          <header className="check-card-header">
+            <div>
+              <h3>运行参数与启动</h3>
+              <p className="check-card-subtitle">
+                启动隔离的 DeepSeek Harness 实例；真实调用模型会产生费用
+              </p>
+            </div>
+          </header>
+
+          <div className="bench-form">
+            <div className="bench-field-row">
+              <div className="bench-field">
+                <span className="bench-label">Agent 预设</span>
+                <div className="preset-picker" ref={presetPickerRef}>
+                  <button
+                    type="button"
+                    className={
+                      selectedPreset?.isDefault
+                        ? "preset-picker-trigger is-baseline"
+                        : "preset-picker-trigger"
+                    }
+                    aria-haspopup="listbox"
+                    aria-expanded={presetMenuOpen}
+                    onClick={() => {
+                      if (!presetMenuOpen) void refreshPresets();
+                      setPresetMenuOpen((open) => !open);
+                    }}
+                  >
+                    <span className="preset-picker-value">
+                      {selectedPreset?.isDefault ? (
+                        <span className="baseline-tag">基准</span>
+                      ) : null}
+                      <span className="preset-picker-name">
+                        {selectedPreset?.name ?? (preset || "请选择预设")}
+                      </span>
+                    </span>
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="15"
+                      height="15"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className={presetMenuOpen ? "preset-picker-caret is-open" : "preset-picker-caret"}
+                      aria-hidden="true"
+                    >
+                      <path d="M6 9l6 6 6-6" />
+                    </svg>
+                  </button>
+
+                  {presetMenuOpen ? (
+                    <ul className="preset-picker-menu" role="listbox" aria-label="Agent 预设列表">
+                      {presets.length === 0 ? (
+                        <li className="preset-picker-empty">暂无可用预设</li>
+                      ) : (
+                        presets.map((item) => {
+                          const isSelected = item.name === preset;
+                          return (
+                            <li key={item.id} role="option" aria-selected={isSelected}>
+                              <button
+                                type="button"
+                                className={[
+                                  "preset-picker-option",
+                                  isSelected ? "is-selected" : "",
+                                  item.isDefault ? "is-baseline" : "",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" ")}
+                                onClick={() => {
+                                  setPreset(item.name);
+                                  setPresetMenuOpen(false);
+                                }}
+                              >
+                                <span className="preset-picker-option-head">
+                                  {item.isDefault ? (
+                                    <span className="baseline-tag">基准</span>
+                                  ) : null}
+                                  <span className="preset-picker-option-name">{item.name}</span>
+                                </span>
+                                <span className="preset-picker-option-meta">
+                                  {presetSummary(item)}
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })
+                      )}
+                    </ul>
+                  ) : null}
+                </div>
               </div>
-              <div className="bench-inline-actions">
+
+              <label className="bench-field">
+                <span className="bench-label">单任务超时（秒）</span>
+                <input
+                  type="number"
+                  min="1"
+                  placeholder="留空用任务默认"
+                  value={timeoutSeconds}
+                  onChange={(event) => setTimeoutSeconds(event.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="bench-field">
+              <span className="bench-label">DSH_HOME（留空使用默认 / ~/.dsh）</span>
+              <div className="bench-input-group">
+                <input
+                  type="text"
+                  placeholder="C:\\Users\\you\\.dsh"
+                  value={sourceHome}
+                  onChange={(event) => {
+                    setSourceHome(event.target.value);
+                    setInspect(null);
+                  }}
+                />
                 <button
                   type="button"
                   className="ghost-button"
-                  onClick={() => setTasks(catalog.map((task) => task.id))}
+                  onClick={() => void inspectProfile()}
+                  disabled={inspecting}
                 >
-                  全选
-                </button>
-                <button type="button" className="ghost-button" onClick={() => setTasks([])}>
-                  清空
+                  {inspecting ? "检测中…" : "检测 profile"}
                 </button>
               </div>
-            </header>
-
-            <div className="bench-task-grid">
-              {catalog.map((task) => {
-                const checked = tasks.includes(task.id);
-                return (
-                  <label
-                    key={task.id}
-                    className={checked ? "bench-task-card is-selected" : "bench-task-card"}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleTask(task.id)}
-                    />
-                    <span className="bench-task-card-body">
-                      <span className="bench-task-id">{task.id}</span>
-                      <span className="bench-task-title" title={task.title}>
-                        {task.title}
-                      </span>
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-            {catalog.length === 0 ? (
-              <p className="bench-empty">任务目录为空；Tauri 宿主未返回 bench/tasks。</p>
-            ) : null}
-          </section>
-
-          <section className="check-card bench-card" aria-label="运行参数与启动">
-            <header className="check-card-header bench-task-card-header">
-              <div>
-                <h3>运行参数与启动</h3>
-                <p className="check-card-subtitle">
-                  启动隔离的 DeepSeek Harness 实例；真实调用模型会产生费用
+              {inspect ? (
+                <p className={inspect.hasCredentials ? "save-status" : "save-status is-error"}>
+                  {inspect.exists ? "home 存在" : "home 不存在"} ·{" "}
+                  {inspect.hasCredentials ? "凭据就绪" : "缺少 .credentials.yaml"}
+                  {inspect.provider ? ` · ${inspect.provider}` : ""}
+                  {inspect.model ? ` / ${inspect.model}` : ""}
+                  {inspect.preset ? ` · 预设 ${inspect.preset}` : ""}
                 </p>
-              </div>
-            </header>
-
-            <div className="bench-form">
-              <div className="bench-field-row">
-                <label className="bench-field">
-                  <span className="bench-label">Agent 预设</span>
-                  <select value={preset} onChange={(event) => setPreset(event.target.value)}>
-                    {PRESET_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                    {PRESET_OPTIONS.some((option) => option.value === preset) ? null : (
-                      <option value={preset}>{preset}</option>
-                    )}
-                  </select>
-                </label>
-
-                <label className="bench-field">
-                  <span className="bench-label">单任务超时（秒）</span>
-                  <input
-                    type="number"
-                    min="1"
-                    placeholder="留空用任务默认"
-                    value={timeoutSeconds}
-                    onChange={(event) => setTimeoutSeconds(event.target.value)}
-                  />
-                </label>
-              </div>
-
-              <div className="bench-field">
-                <span className="bench-label">DSH_HOME（留空使用默认 / ~/.dsh）</span>
-                <div className="bench-input-group">
-                  <input
-                    type="text"
-                    placeholder="C:\\Users\\you\\.dsh"
-                    value={sourceHome}
-                    onChange={(event) => {
-                      setSourceHome(event.target.value);
-                      setInspect(null);
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="ghost-button"
-                    onClick={() => void inspectProfile()}
-                    disabled={inspecting}
-                  >
-                    {inspecting ? "检测中…" : "检测 profile"}
-                  </button>
-                </div>
-                {inspect ? (
-                  <p className={inspect.hasCredentials ? "save-status" : "save-status is-error"}>
-                    {inspect.exists ? "home 存在" : "home 不存在"} ·{" "}
-                    {inspect.hasCredentials ? "凭据就绪" : "缺少 .credentials.yaml"}
-                    {inspect.provider ? ` · ${inspect.provider}` : ""}
-                    {inspect.model ? ` / ${inspect.model}` : ""}
-                    {inspect.preset ? ` · 预设 ${inspect.preset}` : ""}
-                  </p>
-                ) : null}
-                {inspectError ? <p className="bench-error">{inspectError}</p> : null}
-              </div>
-
-              <label className="bench-checkbox">
-                <input
-                  type="checkbox"
-                  checked={minimize}
-                  onChange={(event) => setMinimize(event.target.checked)}
-                />
-                <span>最小化 DeepSeek Harness 窗口（不抢前台）</span>
-              </label>
-
-              <p className="bench-warning">
-                隔离运行不会修改常用 ~/.dsh。启动后将自动跳转至「运行记录」追踪进度。
-              </p>
-
-              {actionError ? <p className="bench-error">{actionError}</p> : null}
-
-              <button
-                type="submit"
-                className="primary-button bench-submit-btn"
-                disabled={starting || tasks.length === 0}
-              >
-                {starting ? "启动中…" : `开始运行（${tasks.length} 个任务）`}
-              </button>
+              ) : null}
+              {inspectError ? <p className="bench-error">{inspectError}</p> : null}
             </div>
-          </section>
+
+            <label className="bench-checkbox">
+              <input
+                type="checkbox"
+                checked={minimize}
+                onChange={(event) => setMinimize(event.target.checked)}
+              />
+              <span>最小化 DeepSeek Harness 窗口（不抢前台）</span>
+            </label>
+
+            <p className="bench-warning">
+              {selectedPreset?.isDefault
+                ? "当前选中内置基准预设，结果将作为「测试报告」的基准对比数据。启动后将自动跳转至「运行记录」。"
+                : "隔离运行不会修改常用 ~/.dsh。启动后将自动跳转至「运行记录」追踪进度。"}
+            </p>
+
+            {actionError ? <p className="bench-error">{actionError}</p> : null}
+
+            <button
+              type="submit"
+              className="primary-button bench-submit-btn"
+              disabled={starting || tasks.length === 0}
+            >
+              {starting ? "启动中…" : `开始运行（${tasks.length} 个任务）`}
+            </button>
+          </div>
+        </section>
       </form>
 
       {confirmingCost ? (

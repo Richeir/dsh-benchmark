@@ -1,11 +1,13 @@
 import { describe, expect, test } from "vitest";
 import type { BenchmarkRun, BenchmarkRunDetail, BenchmarkTask } from "@app/shared";
 import {
+  buildMultiPairedReport,
   buildPairedReport,
   buildRunComparison,
   computeDelta,
   formatComparisonMarkdown,
   formatDshOpsReportMarkdown,
+  formatMultiReportMarkdown,
   reportFileName,
 } from "./compareRuns";
 
@@ -257,5 +259,39 @@ describe("buildPairedReport & formatDshOpsReportMarkdown", () => {
     expect(reportFileName(Date.UTC(2026, 11, 19, 6, 30, 0))).toBe(
       "DSH-Benchmark-Report-2026-12-19T06-30-00Z.md",
     );
+  });
+});
+
+describe("buildMultiPairedReport & formatMultiReportMarkdown", () => {
+  test("links real preset names across multiple candidates and exports Markdown", () => {
+    const base: BenchmarkRunDetail = {
+      run: makeRun({ id: "base-0001", preset: "默认预设", model: "deepseek-chat" }),
+      tasks: [makeTask({ runId: "base-0001", taskId: "t1", ok: true, totalTokens: 1000, steps: 4, toolCalls: 4 })],
+      events: [],
+    };
+    const opsDefault: BenchmarkRunDetail = {
+      run: makeRun({ id: "cand-0002", preset: "DSH-OPS 默认", model: "deepseek-chat" }),
+      tasks: [makeTask({ runId: "cand-0002", taskId: "t1", ok: true, totalTokens: 800, steps: 3, toolCalls: 3 })],
+      events: [],
+    };
+    const opsPtc: BenchmarkRunDetail = {
+      run: makeRun({ id: "cand-0003", preset: "DSH-OPS (PTC)", model: "deepseek-chat" }),
+      tasks: [makeTask({ runId: "cand-0003", taskId: "t1", ok: false, totalTokens: 700, steps: 2, toolCalls: 2 })],
+      events: [],
+    };
+
+    const report = buildMultiPairedReport(base, [opsDefault, opsPtc]);
+    expect(report.baseLabel).toBe("默认预设 (Base)");
+    expect(report.candidates.map((c) => c.label)).toEqual(["DSH-OPS 默认", "DSH-OPS (PTC)"]);
+    expect(report.candidateTotals[0].candTokens).toBe(800);
+    expect(report.candidateTotals[1].candTokens).toBe(700);
+    expect(report.candidateTotals[1].regressions).toBe(1);
+
+    const md = formatMultiReportMarkdown(report);
+    expect(md).toContain("默认预设 (Base)");
+    expect(md).toContain("DSH-OPS 默认");
+    expect(md).toContain("DSH-OPS (PTC)");
+    expect(md).toContain("## Per-task pairs · 默认预设 (Base) vs DSH-OPS 默认");
+    expect(md).toContain("## Per-task pairs · 默认预设 (Base) vs DSH-OPS (PTC)");
   });
 });

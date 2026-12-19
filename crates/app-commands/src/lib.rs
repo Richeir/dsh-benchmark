@@ -258,7 +258,23 @@ pub fn benchmark_run_start(
     let app_settings = host.db().get_settings()?;
     let settings = host.db().get_benchmark_settings()?;
     let source_home = trim_optional(request.source_home).or_else(|| settings.source_home.clone());
-    let preset = trim_optional(request.preset).or_else(|| settings.default_preset.clone());
+    let requested_preset = trim_optional(request.preset).or_else(|| settings.default_preset.clone());
+    let (launch_preset, run_preset_record) = match requested_preset.as_deref() {
+        Some(name) => {
+            let presets = host.db().list_test_presets()?;
+            if let Some(found) = presets.iter().find(|preset| preset.name == name) {
+                let seat = match found.agent_mode.as_str() {
+                    "ops-ptc" => Some("OPS (PTC)".to_string()),
+                    "ptc" => Some("PTC 模式".to_string()),
+                    _ => None,
+                };
+                (seat, Some(found.name.clone()))
+            } else {
+                (requested_preset.clone(), requested_preset.clone())
+            }
+        }
+        None => (None, None),
+    };
     let timeout_ms = request.timeout_ms.or(settings.default_timeout_ms);
     let artifact_root = settings
         .artifact_root
@@ -276,7 +292,7 @@ pub fn benchmark_run_start(
         .or_else(|| detect_desktop_exe_path(app_settings.dsh_install_dir.as_deref()));
     let launch = BenchmarkRequest {
         task_ids: tasks.clone(),
-        preset: preset.clone(),
+        preset: launch_preset,
         source_home: Some(source_home_record.clone()),
         timeout_ms,
         minimize: request.minimize.unwrap_or(true),
@@ -293,7 +309,7 @@ pub fn benchmark_run_start(
         &artifact_root,
         &artifact_dir,
         Some(&source_home_record),
-        preset.as_deref(),
+        run_preset_record.as_deref(),
         &tasks,
     )?;
 

@@ -610,6 +610,7 @@ export function App({ store, platform }: AppProps) {
           <Suspense fallback={<p className="page-placeholder">加载中…</p>}>
             <BenchmarksPage
               platform={platform}
+              active={activeMenuId === "benchmarks"}
               onRunStarted={(runId) => {
                 setFocusRunId(runId);
                 setActiveMenuId("perf");
@@ -626,13 +627,13 @@ export function App({ store, platform }: AppProps) {
 
         <div className="page" hidden={activeMenuId !== "perf"}>
           <Suspense fallback={<p className="page-placeholder">加载中…</p>}>
-            <RunsPage platform={platform} focusRunId={focusRunId} />
+            <RunsPage platform={platform} active={activeMenuId === "perf"} focusRunId={focusRunId} />
           </Suspense>
         </div>
 
         <div className="page" hidden={activeMenuId !== "reports"}>
           <Suspense fallback={<p className="page-placeholder">加载中…</p>}>
-            <ReportsPage platform={platform} />
+            <ReportsPage platform={platform} active={activeMenuId === "reports"} />
           </Suspense>
         </div>
 

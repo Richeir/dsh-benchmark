@@ -1,4 +1,5 @@
 import type { BenchmarkRun, BenchmarkRunDetail, BenchmarkTask } from "@app/shared";
+import { buildLinkedRunLabels } from "./presetHelpers";
 
 export type CompareChangeKind = "regression" | "fixed" | "same-pass" | "same-fail" | "partial";
 
@@ -841,4 +842,427 @@ export function formatDshOpsReportMarkdown(report: PairedReport): string {
 export function reportFileName(now: number = Date.now()): string {
   const stamp = new Date(now).toISOString().replace(/[:.]/g, "-").slice(0, 19) + "Z";
   return `DSH-Benchmark-Report-${stamp}.md`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Multi-candidate paired report with linked preset labels                    */
+/* -------------------------------------------------------------------------- */
+
+export interface MultiReportCandidate {
+  detail: BenchmarkRunDetail;
+  label: string;
+}
+
+export interface MultiCandidateCell {
+  task: BenchmarkTask | null;
+  changeKind: CompareChangeKind;
+  fixtureDiffers: boolean;
+  tokens: number | null;
+  tokensPct: number | null;
+  steps: number | null;
+  stepsPct: number | null;
+  toolCalls: number | null;
+  toolCallsPct: number | null;
+  durationMs: number | null;
+  durationPct: number | null;
+  pass: PairedPassCount | null;
+  buckets: {
+    input: PairedBucket;
+    output: PairedBucket;
+    cacheRead: PairedBucket;
+  };
+}
+
+export interface MultiPairedTaskRow {
+  taskId: string;
+  title: string;
+  isCommon: boolean;
+  baseTask: BenchmarkTask | null;
+  baseTokens: number | null;
+  baseSteps: number | null;
+  baseToolCalls: number | null;
+  baseDurationMs: number | null;
+  basePass: PairedPassCount | null;
+  baseBuckets: {
+    input: number | null;
+    output: number | null;
+    cacheRead: number | null;
+  };
+  candCells: MultiCandidateCell[];
+}
+
+export interface MultiCandidateTotals {
+  label: string;
+  pairedCount: number;
+  baseTokens: number;
+  candTokens: number;
+  tokensPct: number | null;
+  baseSteps: number;
+  candSteps: number;
+  stepsPct: number | null;
+  baseToolCalls: number;
+  candToolCalls: number;
+  toolCallsPct: number | null;
+  baseDurationMs: number;
+  candDurationMs: number;
+  durationPct: number | null;
+  passes: number;
+  runs: number;
+  regressions: number;
+  fixes: number;
+  buckets: {
+    input: { base: number; cand: number; pct: number | null };
+    output: { base: number; cand: number; pct: number | null };
+    cacheRead: { base: number; cand: number; pct: number | null };
+  };
+}
+
+export interface MultiPairedReport {
+  base: BenchmarkRunDetail;
+  baseLabel: string;
+  candidates: MultiReportCandidate[];
+  onlyCommon: boolean;
+  commonCount: number;
+  totalUnionCount: number;
+  configRows: ConfigDiffRow[];
+  rows: MultiPairedTaskRow[];
+  baseTotals: {
+    tokens: number;
+    steps: number;
+    toolCalls: number;
+    durationMs: number;
+    passes: number;
+    runs: number;
+    buckets: {
+      input: number;
+      output: number;
+      cacheRead: number;
+    };
+  };
+  candidateTotals: MultiCandidateTotals[];
+}
+
+/**
+ * Builds a paired report comparing one baseline run against one or more candidate runs,
+ * using linked real preset names across every table, card, and export.
+ */
+export function buildMultiPairedReport(
+  base: BenchmarkRunDetail,
+  candidates: readonly BenchmarkRunDetail[],
+  options?: { onlyCommon?: boolean },
+): MultiPairedReport {
+  const onlyCommon = options?.onlyCommon ?? false;
+  const { baseLabel, candidateLabels } = buildLinkedRunLabels(
+    base.run,
+    candidates.map((c) => c.run),
+  );
+  const labeledCandidates: MultiReportCandidate[] = candidates.map((detail, idx) => ({
+    detail,
+    label: candidateLabels[idx],
+  }));
+
+  const baseMap = new Map<string, BenchmarkTask>();
+  for (const task of base.tasks) baseMap.set(task.taskId, task);
+  const candMaps = labeledCandidates.map((cand) => {
+    const map = new Map<string, BenchmarkTask>();
+    for (const task of cand.detail.tasks) map.set(task.taskId, task);
+    return map;
+  });
+
+  const allIdSet = new Set<string>(baseMap.keys());
+  for (const map of candMaps) {
+    for (const id of map.keys()) allIdSet.add(id);
+  }
+  const allTaskIds = Array.from(allIdSet).sort();
+  const commonTaskIds = allTaskIds.filter(
+    (id) => baseMap.has(id) && candMaps.every((map) => map.has(id)),
+  );
+  const commonSet = new Set(commonTaskIds);
+
+  const configRows: ConfigDiffRow[] = CONFIG_FIELDS.map((field) => {
+    const values = [field.read(base.run), ...labeledCandidates.map((c) => field.read(c.detail.run))];
+    return {
+      key: field.key,
+      label: field.label,
+      values,
+      differs: new Set(values).size > 1,
+    };
+  });
+
+  const rows: MultiPairedTaskRow[] = [];
+  for (const taskId of allTaskIds) {
+    const isCommon = commonSet.has(taskId);
+    if (onlyCommon && !isCommon) continue;
+
+    const baseTask = baseMap.get(taskId) ?? null;
+    const candTasks = candMaps.map((map) => map.get(taskId) ?? null);
+    const title = baseTask?.title || candTasks.find((t) => t !== null)?.title || taskId;
+
+    const candCells: MultiCandidateCell[] = candTasks.map((task) => {
+      const fixtureDiffers =
+        baseTask !== null &&
+        task !== null &&
+        baseTask.fixtureSha256.trim() !== "" &&
+        task.fixtureSha256.trim() !== "" &&
+        baseTask.fixtureSha256 !== task.fixtureSha256;
+
+      let changeKind: CompareChangeKind = "partial";
+      if (baseTask && task) {
+        if (baseTask.ok) changeKind = task.ok ? "same-pass" : "regression";
+        else changeKind = task.ok ? "fixed" : "same-fail";
+      }
+
+      return {
+        task,
+        changeKind,
+        fixtureDiffers,
+        tokens: task ? task.totalTokens : null,
+        tokensPct: pctChange(baseTask?.totalTokens ?? null, task?.totalTokens ?? null),
+        steps: task ? task.steps : null,
+        stepsPct: pctChange(baseTask?.steps ?? null, task?.steps ?? null),
+        toolCalls: task ? task.toolCalls : null,
+        toolCallsPct: pctChange(baseTask?.toolCalls ?? null, task?.toolCalls ?? null),
+        durationMs: task ? task.elapsedMs : null,
+        durationPct: pctChange(baseTask?.elapsedMs ?? null, task?.elapsedMs ?? null),
+        pass: taskPassCount(task),
+        buckets: {
+          input: makePairedBucket(baseTask?.inputTokens ?? null, task?.inputTokens ?? null),
+          output: makePairedBucket(baseTask?.outputTokens ?? null, task?.outputTokens ?? null),
+          cacheRead: makePairedBucket(baseTask?.cacheReadTokens ?? null, task?.cacheReadTokens ?? null),
+        },
+      };
+    });
+
+    rows.push({
+      taskId,
+      title,
+      isCommon,
+      baseTask,
+      baseTokens: baseTask ? baseTask.totalTokens : null,
+      baseSteps: baseTask ? baseTask.steps : null,
+      baseToolCalls: baseTask ? baseTask.toolCalls : null,
+      baseDurationMs: baseTask ? baseTask.elapsedMs : null,
+      basePass: taskPassCount(baseTask),
+      baseBuckets: {
+        input: baseTask ? baseTask.inputTokens : null,
+        output: baseTask ? baseTask.outputTokens : null,
+        cacheRead: baseTask ? baseTask.cacheReadTokens : null,
+      },
+      candCells,
+    });
+  }
+
+  let baseTokens = 0;
+  let baseSteps = 0;
+  let baseToolCalls = 0;
+  let baseDurationMs = 0;
+  let basePasses = 0;
+  let baseRuns = 0;
+  let baseInput = 0;
+  let baseOutput = 0;
+  let baseCache = 0;
+
+  for (const row of rows) {
+    if (row.baseTask) {
+      baseTokens += row.baseTask.totalTokens;
+      baseSteps += row.baseTask.steps;
+      baseToolCalls += row.baseTask.toolCalls;
+      baseDurationMs += row.baseTask.elapsedMs;
+      baseInput += row.baseTask.inputTokens;
+      baseOutput += row.baseTask.outputTokens;
+      baseCache += row.baseTask.cacheReadTokens;
+    }
+    if (row.basePass) {
+      basePasses += row.basePass.passed;
+      baseRuns += row.basePass.attempts;
+    }
+  }
+
+  const candidateTotals: MultiCandidateTotals[] = labeledCandidates.map((cand, idx) => {
+    let pairedCount = 0;
+    let pBaseTokens = 0;
+    let pCandTokens = 0;
+    let pBaseSteps = 0;
+    let pCandSteps = 0;
+    let pBaseTools = 0;
+    let pCandTools = 0;
+    let pBaseDur = 0;
+    let pCandDur = 0;
+    let pBaseIn = 0;
+    let pCandIn = 0;
+    let pBaseOut = 0;
+    let pCandOut = 0;
+    let pBaseCache = 0;
+    let pCandCache = 0;
+    let passes = 0;
+    let runs = 0;
+    let regressions = 0;
+    let fixes = 0;
+
+    for (const row of rows) {
+      const cell = row.candCells[idx];
+      if (cell.pass) {
+        passes += cell.pass.passed;
+        runs += cell.pass.attempts;
+      }
+      if (cell.changeKind === "regression") regressions += 1;
+      if (cell.changeKind === "fixed") fixes += 1;
+      if (row.baseTask && cell.task) {
+        pairedCount += 1;
+        pBaseTokens += row.baseTask.totalTokens;
+        pCandTokens += cell.task.totalTokens;
+        pBaseSteps += row.baseTask.steps;
+        pCandSteps += cell.task.steps;
+        pBaseTools += row.baseTask.toolCalls;
+        pCandTools += cell.task.toolCalls;
+        pBaseDur += row.baseTask.elapsedMs;
+        pCandDur += cell.task.elapsedMs;
+        pBaseIn += row.baseTask.inputTokens;
+        pCandIn += cell.task.inputTokens;
+        pBaseOut += row.baseTask.outputTokens;
+        pCandOut += cell.task.outputTokens;
+        pBaseCache += row.baseTask.cacheReadTokens;
+        pCandCache += cell.task.cacheReadTokens;
+      }
+    }
+
+    return {
+      label: cand.label,
+      pairedCount,
+      baseTokens: pBaseTokens,
+      candTokens: pCandTokens,
+      tokensPct: pctChange(pBaseTokens, pCandTokens),
+      baseSteps: pBaseSteps,
+      candSteps: pCandSteps,
+      stepsPct: pctChange(pBaseSteps, pCandSteps),
+      baseToolCalls: pBaseTools,
+      candToolCalls: pCandTools,
+      toolCallsPct: pctChange(pBaseTools, pCandTools),
+      baseDurationMs: pBaseDur,
+      candDurationMs: pCandDur,
+      durationPct: pctChange(pBaseDur, pCandDur),
+      passes,
+      runs,
+      regressions,
+      fixes,
+      buckets: {
+        input: { base: pBaseIn, cand: pCandIn, pct: pctChange(pBaseIn, pCandIn) },
+        output: { base: pBaseOut, cand: pCandOut, pct: pctChange(pBaseOut, pCandOut) },
+        cacheRead: { base: pBaseCache, cand: pCandCache, pct: pctChange(pBaseCache, pCandCache) },
+      },
+    };
+  });
+
+  return {
+    base,
+    baseLabel,
+    candidates: labeledCandidates,
+    onlyCommon,
+    commonCount: commonTaskIds.length,
+    totalUnionCount: allTaskIds.length,
+    configRows,
+    rows,
+    baseTotals: {
+      tokens: baseTokens,
+      steps: baseSteps,
+      toolCalls: baseToolCalls,
+      durationMs: baseDurationMs,
+      passes: basePasses,
+      runs: baseRuns,
+      buckets: {
+        input: baseInput,
+        output: baseOutput,
+        cacheRead: baseCache,
+      },
+    },
+    candidateTotals,
+  };
+}
+
+/**
+ * Formats a single- or multi-candidate paired report in the `dsh-ops` Markdown structure,
+ * using actual linked preset names as headers.
+ */
+export function formatMultiReportMarkdown(report: MultiPairedReport): string {
+  const lines: string[] = [
+    "# DSH-OPS Benchmark Report",
+    "",
+    `Baseline: ${report.baseLabel} (${report.base.run.id.slice(0, 8)} · ${report.base.run.model ?? "model-unknown"})`,
+    ...report.candidates.map(
+      (cand) =>
+        `Candidate: ${cand.label} (${cand.detail.run.id.slice(0, 8)} · ${cand.detail.run.model ?? "model-unknown"})`,
+    ),
+    `Scope: ${report.onlyCommon ? `common tasks only (${report.commonCount}/${report.totalUnionCount})` : `all tasks (${report.rows.length}, paired ${report.commonCount})`}`,
+    "",
+  ];
+
+  const envDiffs = report.configRows.filter((row) => row.differs);
+  if (envDiffs.length > 0) {
+    const headers = [report.baseLabel, ...report.candidates.map((c) => c.label)];
+    lines.push("## Environment diff", "");
+    lines.push(`| field | ${headers.join(" | ")} |`);
+    lines.push(`| --- | ${headers.map(() => "---").join(" | ")} |`);
+    for (const row of envDiffs) {
+      lines.push(`| ${row.label} | ${row.values.join(" | ")} |`);
+    }
+    lines.push("");
+  }
+
+  const candCell = (value: number | null, pct: number | null) =>
+    `${formatGroupedNumber(value)}${pct !== null ? ` (${formatSignedPctHtml(pct)})` : ""}`;
+  const arrowCell = (baseValue: number | null, candValue: number | null, pct: number | null) =>
+    `${formatGroupedNumber(baseValue)} → ${formatGroupedNumber(candValue)}${pct !== null ? ` (${formatSignedPctHtml(pct)})` : ""}`;
+  const timeCell = (baseMs: number | null, candMs: number | null, pct: number | null) =>
+    `${formatSecondsOneDecimal(baseMs)} → ${formatSecondsOneDecimal(candMs)}${pct !== null ? ` (${formatSignedPctHtml(pct)})` : ""}`;
+  const passCell = (basePass: PairedPassCount | null, candPass: PairedPassCount | null) => {
+    const left = basePass ? `${basePass.passed}/${basePass.attempts}` : "—";
+    const right = candPass ? `${candPass.passed}/${candPass.attempts}` : "—";
+    return `${left}→${right}`;
+  };
+
+  report.candidates.forEach((cand, idx) => {
+    const totals = report.candidateTotals[idx];
+    const sectionSuffix = report.candidates.length > 1 ? ` · ${report.baseLabel} vs ${cand.label}` : "";
+    lines.push(
+      `## Per-task pairs${sectionSuffix}`,
+      "",
+      `| task | ${report.baseLabel} | ${cand.label} (Δ%) | steps: base→cand (Δ%) | tool calls: base→cand (Δ%) | time: base→cand (Δ%) | pass |`,
+      "| --- | --- | --- | --- | --- | --- | --- |",
+    );
+
+    for (const row of report.rows) {
+      const cell = row.candCells[idx];
+      const inBase = row.baseTask !== null;
+      const inCand = cell.task !== null;
+      if (!inBase && !inCand) continue;
+      const name = inBase && inCand ? row.taskId : `${row.taskId} ${inBase ? "(仅基准)" : `(仅 ${cand.label})`}`;
+      lines.push(
+        `| ${name} | ${formatGroupedNumber(row.baseTokens)} | ${candCell(cell.tokens, cell.tokensPct)} | ${arrowCell(row.baseSteps, cell.steps, cell.stepsPct)} | ${arrowCell(row.baseToolCalls, cell.toolCalls, cell.toolCallsPct)} | ${timeCell(row.baseDurationMs, cell.durationMs, cell.durationPct)} | ${passCell(row.basePass, cell.pass)} |`,
+      );
+    }
+
+    lines.push(
+      `| **TOTAL** | ${formatGroupedNumber(totals.baseTokens)} | ${candCell(totals.candTokens, totals.tokensPct)} | ${arrowCell(totals.baseSteps, totals.candSteps, totals.stepsPct)} | ${arrowCell(totals.baseToolCalls, totals.candToolCalls, totals.toolCallsPct)} | ${timeCell(totals.baseDurationMs, totals.candDurationMs, totals.durationPct)} | ${report.baseTotals.passes}/${report.baseTotals.runs}→${totals.passes}/${totals.runs} |`,
+      "",
+      `## Per-task bucket detail${sectionSuffix}`,
+      "",
+      `| task | input: ${report.baseLabel}→${cand.label} (Δ%) | output: ${report.baseLabel}→${cand.label} (Δ%) | cache read: ${report.baseLabel}→${cand.label} (Δ%) |`,
+      "| --- | --- | --- | --- |",
+    );
+
+    for (const row of report.rows) {
+      const cell = row.candCells[idx];
+      if (!row.baseTask && !cell.task) continue;
+      lines.push(
+        `| ${row.taskId} | ${arrowCell(cell.buckets.input.base, cell.buckets.input.cand, cell.buckets.input.pct)} | ${arrowCell(cell.buckets.output.base, cell.buckets.output.cand, cell.buckets.output.pct)} | ${arrowCell(cell.buckets.cacheRead.base, cell.buckets.cacheRead.cand, cell.buckets.cacheRead.pct)} |`,
+      );
+    }
+
+    lines.push(
+      `| **TOTAL** | ${arrowCell(totals.buckets.input.base, totals.buckets.input.cand, totals.buckets.input.pct)} | ${arrowCell(totals.buckets.output.base, totals.buckets.output.cand, totals.buckets.output.pct)} | ${arrowCell(totals.buckets.cacheRead.base, totals.buckets.cacheRead.cand, totals.buckets.cacheRead.pct)} |`,
+      "",
+    );
+  });
+
+  return lines.join("\n").trimEnd();
 }

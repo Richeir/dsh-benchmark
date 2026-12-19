@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Platform } from "@app/platform";
 import type {
   BenchEvent,
@@ -8,10 +8,13 @@ import type {
   BenchmarkRunDetail,
   BenchmarkRunEventsRes,
   BenchmarkTask,
+  TestPreset,
 } from "@app/shared";
+import { collectBaselineNames, isBaselineRun, runPresetDisplayName } from "./presetHelpers";
 
 interface RunsPageProps {
   platform: Platform;
+  active?: boolean;
   focusRunId?: string | null;
 }
 
@@ -142,9 +145,10 @@ function ArtifactPreview({ platform, runId, taskId, kind, path, label }: Artifac
   );
 }
 
-export function RunsPage({ platform, focusRunId }: RunsPageProps) {
+export function RunsPage({ platform, active = true, focusRunId }: RunsPageProps) {
   const enabled = platform.capabilities.benchmark;
   const [runs, setRuns] = useState<BenchmarkRun[]>([]);
+  const [presets, setPresets] = useState<TestPreset[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedRef = useRef<string | null>(null);
   const [detail, setDetail] = useState<BenchmarkRunDetail | null>(null);
@@ -200,12 +204,18 @@ export function RunsPage({ platform, focusRunId }: RunsPageProps) {
     };
   }, [confirmDeleteIds, deleting, longPressRun]);
 
+  const baselineNames = useMemo(() => collectBaselineNames(presets), [presets]);
+
   const refresh = useCallback(async (): Promise<void> => {
     if (!enabled || busy.current) return;
     busy.current = true;
     try {
-      const list = await platform.rpc<BenchmarkRun[]>("benchmark_run_list");
+      const [list, presetList] = await Promise.all([
+        platform.rpc<BenchmarkRun[]>("benchmark_run_list"),
+        platform.rpc<TestPreset[]>("test_preset_list").catch(() => [] as TestPreset[]),
+      ]);
       setRuns(list);
+      setPresets(presetList);
       const wanted = selectedRef.current;
       const next = list.some((run) => run.id === wanted) ? wanted : (list[0]?.id ?? null);
       selectedRef.current = next;
@@ -237,6 +247,11 @@ export function RunsPage({ platform, focusRunId }: RunsPageProps) {
       clearInterval(timer);
     };
   }, [enabled, platform, refresh]);
+
+  useEffect(() => {
+    if (!enabled || !active) return;
+    void refresh();
+  }, [enabled, active, refresh]);
 
   useEffect(() => {
     if (!enabled || !focusRunId) return;
@@ -531,9 +546,14 @@ export function RunsPage({ platform, focusRunId }: RunsPageProps) {
                     ) : null}
                     <span className={`bench-status is-${run.status}`}>{statusLabel(run.status)}</span>
                     <span className="bench-run-main">
-                      <span className="bench-run-tasks">{run.taskIds.join(" · ") || "—"}</span>
+                      <span className="bench-run-tasks-row">
+                        <span className="bench-run-tasks">{run.taskIds.join(" · ") || "—"}</span>
+                        {isBaselineRun(run, baselineNames) ? (
+                          <span className="baseline-tag">基准测试</span>
+                        ) : null}
+                      </span>
                       <span className="bench-run-meta">
-                        {run.model ?? "模型未知"} · {run.preset ?? "默认预设"} · {run.passed}/{run.totalTasks} · {formatDuration(run.elapsedMs)}
+                        {run.model ?? "模型未知"} · {runPresetDisplayName(run)} · {run.passed}/{run.totalTasks} · {formatDuration(run.elapsedMs)}
                       </span>
                     </span>
                     <span className="bench-run-aside">
@@ -598,7 +618,7 @@ export function RunsPage({ platform, focusRunId }: RunsPageProps) {
               <div className="bench-summary">
                 <div><span>状态</span><strong>{statusLabel(selected.status)}</strong></div>
                 <div><span>模型</span><strong>{selected.model ?? "—"}</strong></div>
-                <div><span>预设</span><strong>{selected.preset ?? "—"}</strong></div>
+                <div><span>预设</span><strong>{runPresetDisplayName(selected)}{isBaselineRun(selected, baselineNames) ? " " : ""}{isBaselineRun(selected, baselineNames) ? <span className="baseline-tag">基准测试</span> : null}</strong></div>
                 <div><span>通过</span><strong>{selected.passed}/{selected.totalTasks}</strong></div>
                 <div><span>耗时</span><strong>{formatDuration(selected.elapsedMs)}</strong></div>
                 <div><span>DSH</span><strong>{selected.appVersion ?? "—"}</strong></div>

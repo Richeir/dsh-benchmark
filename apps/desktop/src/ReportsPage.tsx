@@ -8,16 +8,18 @@ import type {
   TestPreset,
 } from "@app/shared";
 import {
-  buildPairedReport,
-  formatDshOpsReportMarkdown,
+  buildMultiPairedReport,
+  formatMultiReportMarkdown,
   reportFileName,
   type CompareChangeKind,
+  type MultiPairedTaskRow,
   type PairedPassCount,
-  type PairedTaskRow,
 } from "./compareRuns";
+import { collectBaselineNames, isBaselineRun, runPresetDisplayName } from "./presetHelpers";
 
 interface ReportsPageProps {
   platform: Platform;
+  active?: boolean;
 }
 
 interface TranscriptEntry {
@@ -27,7 +29,8 @@ interface TranscriptEntry {
   error: string | null;
 }
 
-const KNOWN_BASELINE_NAMES = new Set(["默认预设", "默认 PTC", "PTC 模式"]);
+type PickerMode = null | "base" | "cand";
+
 const MINUS_SIGN = "\u2212";
 
 const CHANGE_BADGES: Record<CompareChangeKind, { label: string; className: string }> = {
@@ -37,11 +40,6 @@ const CHANGE_BADGES: Record<CompareChangeKind, { label: string; className: strin
   "same-fail": { label: "均失败", className: "is-same-fail" },
   partial: { label: "未配对", className: "is-partial" },
 };
-
-function isBaselineRun(run: BenchmarkRun, baselineNames: ReadonlySet<string>): boolean {
-  if (!run.preset || run.preset.trim() === "") return true;
-  return baselineNames.has(run.preset);
-}
 
 function formatGrouped(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return "n/a";
@@ -53,17 +51,21 @@ function formatSeconds(ms: number | null): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-function formatRunOptionLabel(run: BenchmarkRun, baselineNames: ReadonlySet<string>): string {
-  const tag = isBaselineRun(run, baselineNames) ? "[基准] " : "";
-  const preset = run.preset ?? "默认预设";
-  const time = run.startedAt ? run.startedAt.replace("T", " ").slice(0, 16) : "";
-  return `${tag}${preset} · ${run.passed}/${run.totalTasks} · ${run.id.slice(0, 8)}${time ? ` (${time})` : ""}`;
+function formatTimeShort(value: string | null): string {
+  if (!value) return "—";
+  const normalized = value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
+  const parsed = Date.parse(normalized);
+  if (Number.isNaN(parsed)) return value;
+  return new Date(parsed).toLocaleString();
+}
+
+function formatPassSingle(pass: PairedPassCount | null): string {
+  if (!pass) return "—";
+  return `${pass.passed}/${pass.attempts}`;
 }
 
 function formatPassPair(basePass: PairedPassCount | null, candPass: PairedPassCount | null): string {
-  const left = basePass ? `${basePass.passed}/${basePass.attempts}` : "—";
-  const right = candPass ? `${candPass.passed}/${candPass.attempts}` : "—";
-  return `${left} → ${right}`;
+  return `${formatPassSingle(basePass)} → ${formatPassSingle(candPass)}`;
 }
 
 function renderSignedPct(pct: number | null) {
@@ -82,13 +84,18 @@ function checkKey(check: BenchmarkCheck): string {
   return check.path ? `${check.type} ${check.path}` : check.type;
 }
 
-export function ReportsPage({ platform }: ReportsPageProps) {
+function isShaConfigKey(key: string): boolean {
+  return key === "profilePatchSha" || key === "profileCordisSha" || key === "dshBuild";
+}
+
+export function ReportsPage({ platform, active = true }: ReportsPageProps) {
   const enabled = platform.capabilities.benchmark;
 
   const [runs, setRuns] = useState<BenchmarkRun[]>([]);
   const [presets, setPresets] = useState<TestPreset[]>([]);
   const [baseId, setBaseId] = useState<string>("");
-  const [candId, setCandId] = useState<string>("");
+  const [candIds, setCandIds] = useState<string[]>([]);
+  const [pickerMode, setPickerMode] = useState<PickerMode>(null);
   const [onlyCommon, setOnlyCommon] = useState(false);
   const [loadingList, setLoadingList] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
@@ -101,19 +108,37 @@ export function ReportsPage({ platform }: ReportsPageProps) {
   const [transcripts, setTranscripts] = useState<Record<string, TranscriptEntry>>({});
   const [copied, setCopied] = useState(false);
 
-  const baselineNames = useMemo(() => {
-    const names = new Set<string>(KNOWN_BASELINE_NAMES);
-    for (const preset of presets) {
-      if (preset.isDefault) names.add(preset.name);
-    }
-    return names;
-  }, [presets]);
+  const baselineNames = useMemo(() => collectBaselineNames(presets), [presets]);
+  const baselineRuns = useMemo(
+    () => runs.filter((run) => isBaselineRun(run, baselineNames)),
+    [runs, baselineNames],
+  );
+  const candidatePoolRuns = useMemo(
+    () =>
+      runs
+        .filter((run) => run.id !== baseId)
+        .sort((a, b) => {
+          const aBase = isBaselineRun(a, baselineNames) ? 1 : 0;
+          const bBase = isBaselineRun(b, baselineNames) ? 1 : 0;
+          return aBase - bBase;
+        }),
+    [runs, baseId, baselineNames],
+  );
 
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 2000);
     return () => clearTimeout(timer);
   }, [copied]);
+
+  useEffect(() => {
+    if (!pickerMode) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setPickerMode(null);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pickerMode]);
 
   const loadRunsAndPresets = useCallback(async () => {
     if (!enabled) return;
@@ -127,23 +152,33 @@ export function ReportsPage({ platform }: ReportsPageProps) {
       setRuns(runList);
       setPresets(presetList);
 
-      const baseNames = new Set<string>(KNOWN_BASELINE_NAMES);
-      for (const p of presetList) {
-        if (p.isDefault) baseNames.add(p.name);
-      }
-
+      const baseNames = collectBaselineNames(presetList);
       const validIds = new Set(runList.map((r) => r.id));
+      const basePool = runList.filter((r) => isBaselineRun(r, baseNames));
+
+      let resolvedBase = "";
       setBaseId((prev) => {
-        if (prev && validIds.has(prev)) return prev;
-        const firstBaseline = runList.find((r) => isBaselineRun(r, baseNames));
-        if (firstBaseline) return firstBaseline.id;
-        return runList[1]?.id ?? runList[0]?.id ?? "";
+        if (prev && validIds.has(prev) && basePool.some((r) => r.id === prev)) {
+          resolvedBase = prev;
+          return prev;
+        }
+        resolvedBase = basePool[0]?.id ?? "";
+        return resolvedBase;
       });
-      setCandId((prev) => {
-        if (prev && validIds.has(prev)) return prev;
-        const firstNonBaseline = runList.find((r) => !isBaselineRun(r, baseNames));
-        if (firstNonBaseline) return firstNonBaseline.id;
-        return runList[0]?.id ?? "";
+
+      setCandIds((prev) => {
+        const kept = prev.filter((id) => validIds.has(id) && id !== resolvedBase);
+        if (kept.length > 0) return kept;
+        const nonBaseline = runList.filter(
+          (r) => !isBaselineRun(r, baseNames) && r.id !== resolvedBase,
+        );
+        if (nonBaseline.length > 0) {
+          return nonBaseline.slice(0, 2).map((r) => r.id);
+        }
+        return runList
+          .filter((r) => r.id !== resolvedBase)
+          .slice(0, 2)
+          .map((r) => r.id);
       });
     } catch (error) {
       setListError(error instanceof Error ? error.message : String(error));
@@ -153,13 +188,14 @@ export function ReportsPage({ platform }: ReportsPageProps) {
   }, [enabled, platform]);
 
   useEffect(() => {
+    if (!enabled || !active) return;
     void loadRunsAndPresets();
-  }, [loadRunsAndPresets]);
+  }, [enabled, active, loadRunsAndPresets]);
 
   useEffect(() => {
-    if (!enabled || !baseId || !candId || baseId === candId) return;
+    if (!enabled || !baseId || candIds.length === 0) return;
     const statusById = new Map(runs.map((r) => [r.id, r.status]));
-    const wanted = [baseId, candId].filter((id) => {
+    const wanted = [baseId, ...candIds].filter((id) => {
       const cached = detailCache[id];
       if (!cached) return true;
       const latestStatus = statusById.get(id);
@@ -167,14 +203,14 @@ export function ReportsPage({ platform }: ReportsPageProps) {
     });
     if (wanted.length === 0) return;
 
-    let active = true;
+    let cancelled = false;
     setLoadingDetails(true);
     setDetailError(null);
     Promise.all(
       wanted.map((runId) => platform.rpc<BenchmarkRunDetail>("benchmark_run_get", { runId })),
     )
       .then((fetched) => {
-        if (!active) return;
+        if (cancelled) return;
         setDetailCache((prev) => {
           const next = { ...prev };
           for (const item of fetched) next[item.run.id] = item;
@@ -182,31 +218,46 @@ export function ReportsPage({ platform }: ReportsPageProps) {
         });
       })
       .catch((error) => {
-        if (active) setDetailError(error instanceof Error ? error.message : String(error));
+        if (!cancelled) setDetailError(error instanceof Error ? error.message : String(error));
       })
       .finally(() => {
-        if (active) setLoadingDetails(false);
+        if (!cancelled) setLoadingDetails(false);
       });
 
     return () => {
-      active = false;
+      cancelled = true;
     };
-  }, [enabled, baseId, candId, runs, detailCache, platform]);
+  }, [enabled, baseId, candIds, runs, detailCache, platform]);
 
   useEffect(() => {
     setTranscripts({});
-  }, [drilldownTaskId, baseId, candId]);
+  }, [drilldownTaskId, baseId, candIds]);
 
-  const baseDetail = baseId ? detailCache[baseId] ?? null : null;
-  const candDetail = candId ? detailCache[candId] ?? null : null;
-  const canCompare = baseId !== "" && candId !== "" && baseId !== candId && baseDetail !== null && candDetail !== null;
+  const baseRun = runs.find((r) => r.id === baseId) ?? null;
+  const candRuns = useMemo(
+    () =>
+      candIds
+        .map((id) => runs.find((r) => r.id === id))
+        .filter((run): run is BenchmarkRun => run !== undefined),
+    [candIds, runs],
+  );
 
+  const baseDetail = baseId ? (detailCache[baseId] ?? null) : null;
+  const candDetails = useMemo(
+    () =>
+      candIds
+        .map((id) => detailCache[id])
+        .filter((detail): detail is BenchmarkRunDetail => detail !== undefined),
+    [candIds, detailCache],
+  );
+
+  const canBuildReport = baseDetail !== null && candDetails.length > 0;
   const report = useMemo(() => {
-    if (!canCompare || !baseDetail || !candDetail) return null;
-    return buildPairedReport(baseDetail, candDetail, { onlyCommon });
-  }, [canCompare, baseDetail, candDetail, onlyCommon]);
+    if (!canBuildReport || !baseDetail) return null;
+    return buildMultiPairedReport(baseDetail, candDetails, { onlyCommon });
+  }, [canBuildReport, baseDetail, candDetails, onlyCommon]);
 
-  const drilldownRow: PairedTaskRow | null = useMemo(() => {
+  const drilldownRow: MultiPairedTaskRow | null = useMemo(() => {
     if (!report || !drilldownTaskId) return null;
     return report.rows.find((row) => row.taskId === drilldownTaskId) ?? null;
   }, [report, drilldownTaskId]);
@@ -215,7 +266,7 @@ export function ReportsPage({ platform }: ReportsPageProps) {
     if (!drilldownRow) return [];
     const seen = new Set<string>();
     const keys: string[] = [];
-    for (const task of [drilldownRow.baseTask, drilldownRow.candTask]) {
+    for (const task of [drilldownRow.baseTask, ...drilldownRow.candCells.map((c) => c.task)]) {
       if (!task) continue;
       for (const check of task.verify.checks) {
         const key = checkKey(check);
@@ -228,14 +279,26 @@ export function ReportsPage({ platform }: ReportsPageProps) {
     return keys;
   }, [drilldownRow]);
 
-  function swapSides() {
-    setBaseId(candId);
-    setCandId(baseId);
+  function selectBaseRun(id: string) {
+    setBaseId(id);
+    setCandIds((prev) => prev.filter((item) => item !== id));
+    setPickerMode(null);
+  }
+
+  function toggleCandidateRun(id: string) {
+    if (id === baseId) return;
+    setCandIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  }
+
+  function removeCandidate(id: string) {
+    setCandIds((prev) => prev.filter((item) => item !== id));
   }
 
   async function copyMarkdown() {
     if (!report) return;
-    const md = formatDshOpsReportMarkdown(report);
+    const md = formatMultiReportMarkdown(report);
     try {
       await navigator.clipboard.writeText(md);
       setCopied(true);
@@ -246,7 +309,7 @@ export function ReportsPage({ platform }: ReportsPageProps) {
 
   function exportMarkdown() {
     if (!report) return;
-    const md = formatDshOpsReportMarkdown(report);
+    const md = formatMultiReportMarkdown(report);
     const url = URL.createObjectURL(new Blob([md + "\n"], { type: "text/markdown;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
@@ -257,13 +320,17 @@ export function ReportsPage({ platform }: ReportsPageProps) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  async function loadSideBySideTranscripts(row: PairedTaskRow) {
+  async function loadSideBySideTranscripts(row: MultiPairedTaskRow) {
     if (!report) return;
     const targets = [
       { runId: report.base.run.id, task: row.baseTask },
-      { runId: report.cand.run.id, task: row.candTask },
-    ].filter((item): item is { runId: string; task: NonNullable<typeof item.task> } =>
-      item.task !== null && item.task.transcriptPath !== "",
+      ...report.candidates.map((cand, idx) => ({
+        runId: cand.detail.run.id,
+        task: row.candCells[idx].task,
+      })),
+    ].filter(
+      (item): item is { runId: string; task: NonNullable<typeof item.task> } =>
+        item.task !== null && item.task.transcriptPath !== "",
     );
     if (targets.length === 0) return;
 
@@ -309,7 +376,7 @@ export function ReportsPage({ platform }: ReportsPageProps) {
       <div className="settings-page">
         <header className="settings-header">
           <h2>测试报告</h2>
-          <p>选择基准运行与对比运行，生成结构化配对报告并支持导出 Markdown。</p>
+          <p>选择基准运行与多个对比预设，生成结构化配对报告并支持导出 Markdown。</p>
         </header>
         <section className="check-card">
           <p className="check-meta">
@@ -325,51 +392,86 @@ export function ReportsPage({ platform }: ReportsPageProps) {
       <header className="bench-header">
         <div className="settings-header">
           <h2>测试报告</h2>
-          <p>选择基准数据（如默认预设 / 默认 PTC）与其他预设数据对比，生成结构化评测报告并支持导出 Markdown。</p>
+          <p>通过弹窗选择「基准测试」作为 Base，再添加一个或多个预设运行作为对比维度，生成结构化报告与 Markdown。</p>
         </div>
       </header>
 
       <section className="check-card bench-card report-selector-bar" aria-label="选择报告对比对象">
-        <div className="report-selector-grid">
-          <label className="bench-field">
-            <span className="bench-label">基准运行（Baseline）</span>
-            <select
-              value={baseId}
-              onChange={(event) => setBaseId(event.target.value)}
-              disabled={runs.length === 0}
+        <div className="report-slots">
+          <div className="report-slot">
+            <span className="report-slot-label">基准运行（仅限基准测试）</span>
+            <button
+              type="button"
+              className="report-slot-card is-baseline"
+              onClick={() => setPickerMode("base")}
             >
-              {runs.map((run) => (
-                <option key={run.id} value={run.id}>
-                  {formatRunOptionLabel(run, baselineNames)}
-                </option>
-              ))}
-            </select>
-          </label>
+              {baseRun ? (
+                <div className="report-slot-body">
+                  <div className="report-slot-head">
+                    <span className="baseline-tag">基准测试</span>
+                    <strong>{runPresetDisplayName(baseRun)}</strong>
+                    <span className="report-slot-action">更换</span>
+                  </div>
+                  <div className="report-slot-meta">
+                    <span>{baseRun.passed}/{baseRun.totalTasks} 通过</span>
+                    <span>·</span>
+                    <span>{baseRun.model ?? "模型未知"}</span>
+                    <span>·</span>
+                    <span className="mono">{baseRun.id.slice(0, 8)}</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="report-slot-body">
+                  <div className="report-slot-head">
+                    <span className="baseline-tag">基准测试</span>
+                    <strong>{baselineRuns.length > 0 ? "点击选择基准运行" : "暂无基准测试记录"}</strong>
+                  </div>
+                  <div className="report-slot-meta">
+                    <span>仅显示使用「默认预设」或「默认 PTC」运行的记录</span>
+                  </div>
+                </div>
+              )}
+            </button>
+          </div>
 
-          <button
-            type="button"
-            className="ghost-button report-swap-btn"
-            onClick={swapSides}
-            disabled={runs.length < 2}
-            title="交换基准与对比"
-          >
-            交换
-          </button>
-
-          <label className="bench-field">
-            <span className="bench-label">对比运行（Candidate）</span>
-            <select
-              value={candId}
-              onChange={(event) => setCandId(event.target.value)}
-              disabled={runs.length === 0}
-            >
-              {runs.map((run) => (
-                <option key={run.id} value={run.id}>
-                  {formatRunOptionLabel(run, baselineNames)}
-                </option>
+          <div className="report-slot report-slot-cands">
+            <span className="report-slot-label">对比运行（已选 {candRuns.length} 项，支持多选）</span>
+            <div className="report-cand-list">
+              {candRuns.map((run) => (
+                <div key={run.id} className="report-cand-chip">
+                  <div className="report-cand-chip-text">
+                    <div className="report-cand-chip-title">
+                      {isBaselineRun(run, baselineNames) ? (
+                        <span className="baseline-tag">基准测试</span>
+                      ) : null}
+                      <strong>{runPresetDisplayName(run)}</strong>
+                    </div>
+                    <span className="report-cand-chip-meta">
+                      {run.passed}/{run.totalTasks} · {run.id.slice(0, 6)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="report-cand-remove"
+                    onClick={() => removeCandidate(run.id)}
+                    aria-label={`移除对比 ${runPresetDisplayName(run)}`}
+                    title="移除"
+                  >
+                    ×
+                  </button>
+                </div>
               ))}
-            </select>
-          </label>
+              <button
+                type="button"
+                className="report-add-btn"
+                onClick={() => setPickerMode("cand")}
+                disabled={candidatePoolRuns.length === 0}
+              >
+                <span aria-hidden="true">+</span>
+                <span>添加对比</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="report-selector-actions">
@@ -417,15 +519,19 @@ export function ReportsPage({ platform }: ReportsPageProps) {
       {listError ? <p className="bench-error">{listError}</p> : null}
       {detailError ? <p className="bench-error">{detailError}</p> : null}
 
-      {runs.length < 2 ? (
+      {baselineRuns.length === 0 ? (
         <section className="check-card bench-card">
           <p className="bench-empty">
-            生成测试报告至少需要 2 条运行记录（建议先用「默认预设」或「默认 PTC」作为基准跑一次，再用其他预设跑一次）。
+            还没有「基准测试」运行记录。请先前往「性能测试」，选择带绿色「基准」标识的「默认预设」或「默认 PTC」运行一次。
           </p>
         </section>
-      ) : baseId === candId ? (
+      ) : !baseRun ? (
         <section className="check-card bench-card">
-          <p className="bench-empty">基准运行与对比运行不能是同一条记录，请在上方选择两条不同的运行。</p>
+          <p className="bench-empty">请先点击上方「基准运行」选择一条基准测试记录。</p>
+        </section>
+      ) : candRuns.length === 0 ? (
+        <section className="check-card bench-card">
+          <p className="bench-empty">请点击上方「+ 添加对比」选择至少一条对比运行记录。</p>
         </section>
       ) : loadingDetails && !report ? (
         <section className="check-card bench-card">
@@ -433,40 +539,56 @@ export function ReportsPage({ platform }: ReportsPageProps) {
         </section>
       ) : report ? (
         <>
-          <section className="report-summary-strip" aria-label="报告汇总指标">
-            <article className="check-card report-summary-card">
-              <span className="kpi-label">通过（Base → Cand）</span>
-              <strong className="report-summary-value">
-                {report.totals.basePasses}/{report.totals.baseRuns} → {report.totals.candPasses}/{report.totals.candRuns}
-              </strong>
-              <span className="kpi-sub">
-                回归 {report.counts.regression} · 修复 {report.counts.fixed}
-              </span>
+          <section className="report-summary-grid" aria-label="报告汇总指标">
+            <article className="check-card report-summary-card is-baseline">
+              <div className="report-summary-head">
+                <span className="baseline-tag">基准测试</span>
+                <strong className="report-summary-title">{report.baseLabel}</strong>
+              </div>
+              <div className="report-summary-stats">
+                <div><span>通过</span><strong>{report.baseTotals.passes}/{report.baseTotals.runs}</strong></div>
+                <div><span>总 Token</span><strong className="mono">{formatGrouped(report.baseTotals.tokens)}</strong></div>
+                <div><span>总耗时</span><strong className="mono">{formatSeconds(report.baseTotals.durationMs)}</strong></div>
+                <div><span>步数 / 调用</span><strong className="mono">{report.baseTotals.steps} / {report.baseTotals.toolCalls}</strong></div>
+              </div>
             </article>
-            <article className="check-card report-summary-card">
-              <span className="kpi-label">总 Token（配对 {report.totals.pairedCount} 项）</span>
-              <strong className="report-summary-value">
-                {formatGrouped(report.totals.baseTokens)} → {formatGrouped(report.totals.candTokens)}
-              </strong>
-              <span className="kpi-sub">{renderSignedPct(report.totals.tokensPct) ?? "—"}</span>
-            </article>
-            <article className="check-card report-summary-card">
-              <span className="kpi-label">总耗时（配对）</span>
-              <strong className="report-summary-value">
-                {formatSeconds(report.totals.baseDurationMs)} → {formatSeconds(report.totals.candDurationMs)}
-              </strong>
-              <span className="kpi-sub">{renderSignedPct(report.totals.durationPct) ?? "—"}</span>
-            </article>
-            <article className="check-card report-summary-card">
-              <span className="kpi-label">步数 / 工具调用（配对）</span>
-              <strong className="report-summary-value">
-                {formatGrouped(report.totals.baseSteps)}→{formatGrouped(report.totals.candSteps)} /{" "}
-                {formatGrouped(report.totals.baseToolCalls)}→{formatGrouped(report.totals.candToolCalls)}
-              </strong>
-              <span className="kpi-sub">
-                步数 {renderSignedPct(report.totals.stepsPct) ?? "—"} · 调用 {renderSignedPct(report.totals.toolCallsPct) ?? "—"}
-              </span>
-            </article>
+
+            {report.candidateTotals.map((totals) => (
+              <article key={totals.label} className="check-card report-summary-card">
+                <div className="report-summary-head">
+                  <strong className="report-summary-title">{totals.label}</strong>
+                  <span className="report-summary-sub">配对 {totals.pairedCount}</span>
+                </div>
+                <div className="report-summary-stats">
+                  <div>
+                    <span>通过</span>
+                    <strong>
+                      {totals.passes}/{totals.runs}
+                      {totals.regressions > 0 ? <span className="report-mini-regress"> 回归{totals.regressions}</span> : null}
+                      {totals.fixes > 0 ? <span className="report-mini-fix"> 修复{totals.fixes}</span> : null}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>总 Token</span>
+                    <strong className="mono">
+                      {formatGrouped(totals.candTokens)} {renderSignedPct(totals.tokensPct)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>总耗时</span>
+                    <strong className="mono">
+                      {formatSeconds(totals.candDurationMs)} {renderSignedPct(totals.durationPct)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>步数 / 调用</span>
+                    <strong className="mono">
+                      {totals.candSteps} / {totals.candToolCalls} {renderSignedPct(totals.stepsPct)}
+                    </strong>
+                  </div>
+                </div>
+              </article>
+            ))}
           </section>
 
           <section className="check-card bench-card" aria-label="环境与配置对比">
@@ -474,8 +596,7 @@ export function ReportsPage({ platform }: ReportsPageProps) {
               <div>
                 <h3>环境与配置对比</h3>
                 <p className="check-card-subtitle">
-                  基准：{report.base.run.preset ?? "默认预设"}（{report.base.run.id.slice(0, 8)}） · 对比：
-                  {report.cand.run.preset ?? "默认预设"}（{report.cand.run.id.slice(0, 8)}）
+                  列标题已联动各次运行对应的预设名称，差异行自动高亮
                 </p>
               </div>
             </header>
@@ -484,16 +605,21 @@ export function ReportsPage({ platform }: ReportsPageProps) {
                 <thead>
                   <tr>
                     <th>维度</th>
-                    <th>基准（Base）</th>
-                    <th>对比（Cand）</th>
+                    <th>{report.baseLabel}</th>
+                    {report.candidates.map((cand) => (
+                      <th key={cand.detail.run.id}>{cand.label}</th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
                   {report.configRows.map((row) => (
                     <tr key={row.key} className={row.differs ? "is-diff" : ""}>
                       <th>{row.label}</th>
-                      <td><code>{row.values[0]}</code></td>
-                      <td><code>{row.values[1]}</code></td>
+                      {row.values.map((val, idx) => (
+                        <td key={`${row.key}-${idx}`}>
+                          {isShaConfigKey(row.key) ? <code>{val}</code> : <span>{val}</span>}
+                        </td>
+                      ))}
                     </tr>
                   ))}
                 </tbody>
@@ -511,97 +637,192 @@ export function ReportsPage({ platform }: ReportsPageProps) {
               </div>
             </header>
             <div className="compare-table-wrap">
-              <table className="report-table">
-                <thead>
-                  <tr>
-                    <th>task</th>
-                    <th className="is-num">base</th>
-                    <th className="is-num">cand (Δ%)</th>
-                    <th>steps: base→cand (Δ%)</th>
-                    <th>tool calls: base→cand (Δ%)</th>
-                    <th>time: base→cand (Δ%)</th>
-                    <th>pass</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.rows.map((row) => {
-                    const badge = CHANGE_BADGES[row.changeKind];
-                    const selected = drilldownTaskId === row.taskId;
-                    return (
-                      <tr
-                        key={row.taskId}
-                        className={[
-                          "compare-row",
-                          row.changeKind === "regression" ? "is-regression" : "",
-                          row.changeKind === "fixed" ? "is-fixed" : "",
-                          selected ? "is-selected" : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" ")}
-                        onClick={() =>
-                          setDrilldownTaskId((prev) => (prev === row.taskId ? null : row.taskId))
-                        }
-                      >
-                        <td>
-                          <div className="compare-task-title-line">
-                            <code>{row.taskId}</code>
-                            <span className={`compare-change-pill ${badge.className}`}>{badge.label}</span>
-                            {!row.inBase ? <span className="compare-muted-pill">仅对比</span> : null}
-                            {!row.inCand ? <span className="compare-muted-pill">仅基准</span> : null}
-                            {row.fixtureDiffers ? (
-                              <span className="compare-warn-pill" title="fixtureSha256 不一致">
-                                Fixture 变更
-                              </span>
-                            ) : null}
+              {report.candidates.length === 1 ? (
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th>task</th>
+                      <th className="is-num">{report.baseLabel}</th>
+                      <th className="is-num">{report.candidates[0].label} (Δ%)</th>
+                      <th>steps: base→cand (Δ%)</th>
+                      <th>tool calls: base→cand (Δ%)</th>
+                      <th>time: base→cand (Δ%)</th>
+                      <th>pass</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.rows.map((row) => {
+                      const cell = row.candCells[0];
+                      const badge = CHANGE_BADGES[cell.changeKind];
+                      const selected = drilldownTaskId === row.taskId;
+                      return (
+                        <tr
+                          key={row.taskId}
+                          className={[
+                            "compare-row",
+                            cell.changeKind === "regression" ? "is-regression" : "",
+                            cell.changeKind === "fixed" ? "is-fixed" : "",
+                            selected ? "is-selected" : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
+                          onClick={() =>
+                            setDrilldownTaskId((prev) => (prev === row.taskId ? null : row.taskId))
+                          }
+                        >
+                          <td>
+                            <div className="compare-task-title-line">
+                              <code>{row.taskId}</code>
+                              <span className={`compare-change-pill ${badge.className}`}>{badge.label}</span>
+                              {cell.fixtureDiffers ? (
+                                <span className="compare-warn-pill" title="fixtureSha256 不一致">
+                                  Fixture 变更
+                                </span>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="is-num mono">{formatGrouped(row.baseTokens)}</td>
+                          <td className="is-num mono">
+                            {formatGrouped(cell.tokens)} {renderSignedPct(cell.tokensPct)}
+                          </td>
+                          <td className="mono">
+                            {formatGrouped(row.baseSteps)} → {formatGrouped(cell.steps)}{" "}
+                            {renderSignedPct(cell.stepsPct)}
+                          </td>
+                          <td className="mono">
+                            {formatGrouped(row.baseToolCalls)} → {formatGrouped(cell.toolCalls)}{" "}
+                            {renderSignedPct(cell.toolCallsPct)}
+                          </td>
+                          <td className="mono">
+                            {formatSeconds(row.baseDurationMs)} → {formatSeconds(cell.durationMs)}{" "}
+                            {renderSignedPct(cell.durationPct)}
+                          </td>
+                          <td className="mono">{formatPassPair(row.basePass, cell.pass)}</td>
+                        </tr>
+                      );
+                    })}
+                    <tr className="report-total-row">
+                      <td><strong>TOTAL</strong></td>
+                      <td className="is-num mono"><strong>{formatGrouped(report.candidateTotals[0].baseTokens)}</strong></td>
+                      <td className="is-num mono">
+                        <strong>{formatGrouped(report.candidateTotals[0].candTokens)}</strong>{" "}
+                        {renderSignedPct(report.candidateTotals[0].tokensPct)}
+                      </td>
+                      <td className="mono">
+                        <strong>
+                          {formatGrouped(report.candidateTotals[0].baseSteps)} → {formatGrouped(report.candidateTotals[0].candSteps)}
+                        </strong>{" "}
+                        {renderSignedPct(report.candidateTotals[0].stepsPct)}
+                      </td>
+                      <td className="mono">
+                        <strong>
+                          {formatGrouped(report.candidateTotals[0].baseToolCalls)} → {formatGrouped(report.candidateTotals[0].candToolCalls)}
+                        </strong>{" "}
+                        {renderSignedPct(report.candidateTotals[0].toolCallsPct)}
+                      </td>
+                      <td className="mono">
+                        <strong>
+                          {formatSeconds(report.candidateTotals[0].baseDurationMs)} → {formatSeconds(report.candidateTotals[0].candDurationMs)}
+                        </strong>{" "}
+                        {renderSignedPct(report.candidateTotals[0].durationPct)}
+                      </td>
+                      <td className="mono">
+                        <strong>
+                          {report.baseTotals.passes}/{report.baseTotals.runs} → {report.candidateTotals[0].passes}/{report.candidateTotals[0].runs}
+                        </strong>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              ) : (
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th>task</th>
+                      <th>{report.baseLabel}</th>
+                      {report.candidates.map((cand) => (
+                        <th key={cand.detail.run.id}>{cand.label}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.rows.map((row) => {
+                      const selected = drilldownTaskId === row.taskId;
+                      return (
+                        <tr
+                          key={row.taskId}
+                          className={selected ? "compare-row is-selected" : "compare-row"}
+                          onClick={() =>
+                            setDrilldownTaskId((prev) => (prev === row.taskId ? null : row.taskId))
+                          }
+                        >
+                          <td>
+                            <div className="compare-task-title-line">
+                              <code>{row.taskId}</code>
+                              {!row.isCommon ? <span className="compare-muted-pill">非交集</span> : null}
+                            </div>
+                          </td>
+                          <td>
+                            {row.baseTask ? (
+                              <div className="report-multi-cell mono">
+                                <span>{formatPassSingle(row.basePass)} · {formatGrouped(row.baseTokens)} tok</span>
+                                <span className="dim-text">
+                                  {formatSeconds(row.baseDurationMs)} · {row.baseSteps}步 / {row.baseToolCalls}调
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="dim-text">未包含</span>
+                            )}
+                          </td>
+                          {row.candCells.map((cell, idx) => {
+                            const badge = CHANGE_BADGES[cell.changeKind];
+                            return (
+                              <td key={`${row.taskId}-${idx}`}>
+                                {cell.task ? (
+                                  <div className="report-multi-cell mono">
+                                    <span className="report-multi-top">
+                                      <span className={`compare-change-pill ${badge.className}`}>{badge.label}</span>
+                                      <span>{formatGrouped(cell.tokens)} tok {renderSignedPct(cell.tokensPct)}</span>
+                                    </span>
+                                    <span className="dim-text">
+                                      {formatSeconds(cell.durationMs)} {renderSignedPct(cell.durationPct)} · {cell.steps}步 / {cell.toolCalls}调
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span className="dim-text">未包含</span>
+                                )}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                    <tr className="report-total-row">
+                      <td><strong>TOTAL</strong></td>
+                      <td>
+                        <div className="report-multi-cell mono">
+                          <strong>{report.baseTotals.passes}/{report.baseTotals.runs} · {formatGrouped(report.baseTotals.tokens)} tok</strong>
+                          <span className="dim-text">
+                            {formatSeconds(report.baseTotals.durationMs)} · {report.baseTotals.steps}步 / {report.baseTotals.toolCalls}调
+                          </span>
+                        </div>
+                      </td>
+                      {report.candidateTotals.map((totals) => (
+                        <td key={totals.label}>
+                          <div className="report-multi-cell mono">
+                            <strong>
+                              {totals.passes}/{totals.runs} · {formatGrouped(totals.candTokens)} tok {renderSignedPct(totals.tokensPct)}
+                            </strong>
+                            <span className="dim-text">
+                              {formatSeconds(totals.candDurationMs)} {renderSignedPct(totals.durationPct)} · {totals.candSteps}步 / {totals.candToolCalls}调
+                            </span>
                           </div>
                         </td>
-                        <td className="is-num mono">{formatGrouped(row.baseTokens)}</td>
-                        <td className="is-num mono">
-                          {formatGrouped(row.candTokens)} {renderSignedPct(row.tokensPct)}
-                        </td>
-                        <td className="mono">
-                          {formatGrouped(row.baseSteps)} → {formatGrouped(row.candSteps)}{" "}
-                          {renderSignedPct(row.stepsPct)}
-                        </td>
-                        <td className="mono">
-                          {formatGrouped(row.baseToolCalls)} → {formatGrouped(row.candToolCalls)}{" "}
-                          {renderSignedPct(row.toolCallsPct)}
-                        </td>
-                        <td className="mono">
-                          {formatSeconds(row.baseDurationMs)} → {formatSeconds(row.candDurationMs)}{" "}
-                          {renderSignedPct(row.durationPct)}
-                        </td>
-                        <td className="mono">{formatPassPair(row.basePass, row.candPass)}</td>
-                      </tr>
-                    );
-                  })}
-                  <tr className="report-total-row">
-                    <td><strong>TOTAL</strong></td>
-                    <td className="is-num mono"><strong>{formatGrouped(report.totals.baseTokens)}</strong></td>
-                    <td className="is-num mono">
-                      <strong>{formatGrouped(report.totals.candTokens)}</strong>{" "}
-                      {renderSignedPct(report.totals.tokensPct)}
-                    </td>
-                    <td className="mono">
-                      <strong>{formatGrouped(report.totals.baseSteps)} → {formatGrouped(report.totals.candSteps)}</strong>{" "}
-                      {renderSignedPct(report.totals.stepsPct)}
-                    </td>
-                    <td className="mono">
-                      <strong>{formatGrouped(report.totals.baseToolCalls)} → {formatGrouped(report.totals.candToolCalls)}</strong>{" "}
-                      {renderSignedPct(report.totals.toolCallsPct)}
-                    </td>
-                    <td className="mono">
-                      <strong>{formatSeconds(report.totals.baseDurationMs)} → {formatSeconds(report.totals.candDurationMs)}</strong>{" "}
-                      {renderSignedPct(report.totals.durationPct)}
-                    </td>
-                    <td className="mono">
-                      <strong>
-                        {report.totals.basePasses}/{report.totals.baseRuns} → {report.totals.candPasses}/{report.totals.candRuns}
-                      </strong>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                      ))}
+                    </tr>
+                  </tbody>
+                </table>
+              )}
             </div>
           </section>
 
@@ -609,7 +830,7 @@ export function ReportsPage({ platform }: ReportsPageProps) {
             <header className="check-card-header">
               <div>
                 <h3>Per-task bucket detail · Token 桶明细</h3>
-                <p className="check-card-subtitle">按 input / output / cache read 拆分对比</p>
+                <p className="check-card-subtitle">按 input / output / cache read 拆分对比（单位：tokens）</p>
               </div>
             </header>
             <div className="compare-table-wrap">
@@ -617,9 +838,10 @@ export function ReportsPage({ platform }: ReportsPageProps) {
                 <thead>
                   <tr>
                     <th>task</th>
-                    <th>input: base→cand (Δ%)</th>
-                    <th>output: base→cand (Δ%)</th>
-                    <th>cache read: base→cand (Δ%)</th>
+                    <th>{report.baseLabel} (in / out / cache)</th>
+                    {report.candidates.map((cand) => (
+                      <th key={cand.detail.run.id}>{cand.label} (in / out / cache)</th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
@@ -627,33 +849,45 @@ export function ReportsPage({ platform }: ReportsPageProps) {
                     <tr key={row.taskId}>
                       <td><code>{row.taskId}</code></td>
                       <td className="mono">
-                        {formatGrouped(row.buckets.input.base)} → {formatGrouped(row.buckets.input.cand)}{" "}
-                        {renderSignedPct(row.buckets.input.pct)}
+                        {row.baseTask
+                          ? `${formatGrouped(row.baseBuckets.input)} / ${formatGrouped(row.baseBuckets.output)} / ${formatGrouped(row.baseBuckets.cacheRead)}`
+                          : "—"}
                       </td>
-                      <td className="mono">
-                        {formatGrouped(row.buckets.output.base)} → {formatGrouped(row.buckets.output.cand)}{" "}
-                        {renderSignedPct(row.buckets.output.pct)}
-                      </td>
-                      <td className="mono">
-                        {formatGrouped(row.buckets.cacheRead.base)} → {formatGrouped(row.buckets.cacheRead.cand)}{" "}
-                        {renderSignedPct(row.buckets.cacheRead.pct)}
-                      </td>
+                      {row.candCells.map((cell, idx) => (
+                        <td key={`${row.taskId}-b-${idx}`} className="mono">
+                          {cell.task ? (
+                            <div className="report-multi-cell">
+                              <span>
+                                {formatGrouped(cell.buckets.input.cand)} {renderSignedPct(cell.buckets.input.pct)}
+                                {" / "}
+                                {formatGrouped(cell.buckets.output.cand)} {renderSignedPct(cell.buckets.output.pct)}
+                                {" / "}
+                                {formatGrouped(cell.buckets.cacheRead.cand)} {renderSignedPct(cell.buckets.cacheRead.pct)}
+                              </span>
+                            </div>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                      ))}
                     </tr>
                   ))}
                   <tr className="report-total-row">
                     <td><strong>TOTAL</strong></td>
                     <td className="mono">
-                      <strong>{formatGrouped(report.totals.buckets.input.base)} → {formatGrouped(report.totals.buckets.input.cand)}</strong>{" "}
-                      {renderSignedPct(report.totals.buckets.input.pct)}
+                      <strong>
+                        {formatGrouped(report.baseTotals.buckets.input)} / {formatGrouped(report.baseTotals.buckets.output)} / {formatGrouped(report.baseTotals.buckets.cacheRead)}
+                      </strong>
                     </td>
-                    <td className="mono">
-                      <strong>{formatGrouped(report.totals.buckets.output.base)} → {formatGrouped(report.totals.buckets.output.cand)}</strong>{" "}
-                      {renderSignedPct(report.totals.buckets.output.pct)}
-                    </td>
-                    <td className="mono">
-                      <strong>{formatGrouped(report.totals.buckets.cacheRead.base)} → {formatGrouped(report.totals.buckets.cacheRead.cand)}</strong>{" "}
-                      {renderSignedPct(report.totals.buckets.cacheRead.pct)}
-                    </td>
+                    {report.candidateTotals.map((totals) => (
+                      <td key={`total-${totals.label}`} className="mono">
+                        <strong>{formatGrouped(totals.buckets.input.cand)}</strong> {renderSignedPct(totals.buckets.input.pct)}
+                        {" / "}
+                        <strong>{formatGrouped(totals.buckets.output.cand)}</strong> {renderSignedPct(totals.buckets.output.pct)}
+                        {" / "}
+                        <strong>{formatGrouped(totals.buckets.cacheRead.cand)}</strong> {renderSignedPct(totals.buckets.cacheRead.pct)}
+                      </td>
+                    ))}
                   </tr>
                 </tbody>
               </table>
@@ -689,37 +923,45 @@ export function ReportsPage({ platform }: ReportsPageProps) {
                   <thead>
                     <tr>
                       <th>明细 / 检查项</th>
-                      <th>基准（Base）</th>
-                      <th>对比（Cand）</th>
+                      <th>{report.baseLabel}</th>
+                      {report.candidates.map((cand) => (
+                        <th key={cand.detail.run.id}>{cand.label}</th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
                     {alignedCheckKeys.map((key) => {
-                      const left = drilldownRow.baseTask?.verify.checks.find((c) => checkKey(c) === key);
-                      const right = drilldownRow.candTask?.verify.checks.find((c) => checkKey(c) === key);
+                      const baseCheck = drilldownRow.baseTask?.verify.checks.find((c) => checkKey(c) === key);
                       return (
                         <tr key={key}>
                           <th><code>{key}</code></th>
                           <td>
-                            {left ? (
-                              <span className={left.passed ? "compare-check-ok" : "compare-check-fail"}>
-                                {left.passed ? "✓" : "✗"} {left.detail}
+                            {baseCheck ? (
+                              <span className={baseCheck.passed ? "compare-check-ok" : "compare-check-fail"}>
+                                {baseCheck.passed ? "✓" : "✗"} {baseCheck.detail}
                               </span>
                             ) : "—"}
                           </td>
-                          <td>
-                            {right ? (
-                              <span className={right.passed ? "compare-check-ok" : "compare-check-fail"}>
-                                {right.passed ? "✓" : "✗"} {right.detail}
-                              </span>
-                            ) : "—"}
-                          </td>
+                          {drilldownRow.candCells.map((cell, idx) => {
+                            const matched = cell.task?.verify.checks.find((c) => checkKey(c) === key);
+                            return (
+                              <td key={`${key}-${idx}`}>
+                                {matched ? (
+                                  <span className={matched.passed ? "compare-check-ok" : "compare-check-fail"}>
+                                    {matched.passed ? "✓" : "✗"} {matched.detail}
+                                  </span>
+                                ) : "—"}
+                              </td>
+                            );
+                          })}
                         </tr>
                       );
                     })}
                     {alignedCheckKeys.length === 0 ? (
                       <tr>
-                        <td colSpan={3} className="compare-empty-cell">暂无 Verify 检查项记录</td>
+                        <td colSpan={report.candidates.length + 2} className="compare-empty-cell">
+                          暂无 Verify 检查项记录
+                        </td>
                       </tr>
                     ) : null}
                   </tbody>
@@ -729,8 +971,8 @@ export function ReportsPage({ platform }: ReportsPageProps) {
               {Object.keys(transcripts).length > 0 ? (
                 <div className="compare-transcript-grid">
                   {[
-                    { label: `基准 · ${report.base.run.preset ?? "默认预设"}`, runId: report.base.run.id },
-                    { label: `对比 · ${report.cand.run.preset ?? "默认预设"}`, runId: report.cand.run.id },
+                    { label: report.baseLabel, runId: report.base.run.id },
+                    ...report.candidates.map((cand) => ({ label: cand.label, runId: cand.detail.run.id })),
                   ].map((side) => {
                     const entry = transcripts[side.runId];
                     if (!entry) return null;
@@ -753,6 +995,120 @@ export function ReportsPage({ platform }: ReportsPageProps) {
             </section>
           ) : null}
         </>
+      ) : null}
+
+      {pickerMode === "base" ? (
+        <div className="confirm-backdrop" onClick={() => setPickerMode(null)}>
+          <div
+            className="confirm-dialog run-picker-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="base-picker-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="run-picker-header">
+              <div>
+                <h3 id="base-picker-title">选择基准运行</h3>
+                <p>仅展示带「基准测试」标识的运行记录（默认预设 / 默认 PTC）。</p>
+              </div>
+              <button type="button" className="ghost-button" onClick={() => setPickerMode(null)}>
+                关闭
+              </button>
+            </header>
+            <div className="run-picker-list">
+              {baselineRuns.length === 0 ? (
+                <p className="bench-empty">暂无基准测试记录，请先在「性能测试」中运行基准预设。</p>
+              ) : (
+                baselineRuns.map((run) => {
+                  const selected = run.id === baseId;
+                  return (
+                    <button
+                      key={run.id}
+                      type="button"
+                      className={selected ? "run-picker-item is-selected" : "run-picker-item"}
+                      onClick={() => selectBaseRun(run.id)}
+                    >
+                      <div className="run-picker-item-head">
+                        <span className="baseline-tag">基准测试</span>
+                        <strong>{runPresetDisplayName(run)}</strong>
+                        <span className="run-picker-item-time">{formatTimeShort(run.startedAt)}</span>
+                      </div>
+                      <div className="run-picker-item-meta">
+                        <span>{run.passed}/{run.totalTasks} 通过</span>
+                        <span>·</span>
+                        <span>{run.model ?? "模型未知"}</span>
+                        <span>·</span>
+                        <span>{formatSeconds(run.elapsedMs)}</span>
+                        <span>·</span>
+                        <span className="mono">{run.id.slice(0, 8)}</span>
+                      </div>
+                      <div className="run-picker-item-tasks">{run.taskIds.join(" · ") || "—"}</div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {pickerMode === "cand" ? (
+        <div className="confirm-backdrop" onClick={() => setPickerMode(null)}>
+          <div
+            className="confirm-dialog run-picker-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cand-picker-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="run-picker-header">
+              <div>
+                <h3 id="cand-picker-title">选择对比运行（可多选）</h3>
+                <p>已选 {candIds.length} 项；支持同时对比多个预设运行。</p>
+              </div>
+              <button type="button" className="primary-button" onClick={() => setPickerMode(null)}>
+                完成（{candIds.length}）
+              </button>
+            </header>
+            <div className="run-picker-list">
+              {candidatePoolRuns.length === 0 ? (
+                <p className="bench-empty">暂无其他可对比的运行记录。</p>
+              ) : (
+                candidatePoolRuns.map((run) => {
+                  const checked = candIds.includes(run.id);
+                  const isBase = isBaselineRun(run, baselineNames);
+                  return (
+                    <button
+                      key={run.id}
+                      type="button"
+                      className={checked ? "run-picker-item is-selected" : "run-picker-item"}
+                      onClick={() => toggleCandidateRun(run.id)}
+                    >
+                      <div className="run-picker-item-head">
+                        <span className={checked ? "bench-run-check is-checked" : "bench-run-check"} aria-hidden="true">
+                          {checked ? "✓" : ""}
+                        </span>
+                        {isBase ? <span className="baseline-tag">基准测试</span> : null}
+                        <strong>{runPresetDisplayName(run)}</strong>
+                        <span className="run-picker-item-time">{formatTimeShort(run.startedAt)}</span>
+                      </div>
+                      <div className="run-picker-item-meta">
+                        <span>{run.passed}/{run.totalTasks} 通过</span>
+                        <span>·</span>
+                        <span>{run.model ?? "模型未知"}</span>
+                        <span>·</span>
+                        <span>{formatSeconds(run.elapsedMs)}</span>
+                        <span>·</span>
+                        <span className="mono">{run.id.slice(0, 8)}</span>
+                      </div>
+                      <div className="run-picker-item-tasks">{run.taskIds.join(" · ") || "—"}</div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
       ) : null}
     </section>
   );
