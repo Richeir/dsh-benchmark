@@ -1,6 +1,13 @@
 import { describe, expect, test } from "vitest";
 import type { BenchmarkRun, BenchmarkRunDetail, BenchmarkTask } from "@app/shared";
-import { buildRunComparison, computeDelta, formatComparisonMarkdown } from "./compareRuns";
+import {
+  buildPairedReport,
+  buildRunComparison,
+  computeDelta,
+  formatComparisonMarkdown,
+  formatDshOpsReportMarkdown,
+  reportFileName,
+} from "./compareRuns";
 
 function makeRun(overrides: Partial<BenchmarkRun> = {}): BenchmarkRun {
   return {
@@ -172,5 +179,83 @@ describe("buildRunComparison", () => {
     expect(md).toContain("回归 1");
     expect(md).toContain("| t1 | 回归 | PASS");
     expect(md).toContain("FAIL");
+  });
+});
+
+describe("buildPairedReport & formatDshOpsReportMarkdown", () => {
+  test("computes paired task metrics, token buckets, and TOTAL row", () => {
+    const base: BenchmarkRunDetail = {
+      run: makeRun({ id: "base-1111", preset: "默认预设", model: "deepseek-chat" }),
+      tasks: [
+        makeTask({
+          runId: "base-1111",
+          taskId: "t1",
+          ok: true,
+          elapsedMs: 10_000,
+          steps: 4,
+          toolCalls: 4,
+          inputTokens: 1000,
+          outputTokens: 200,
+          cacheReadTokens: 500,
+          totalTokens: 1200,
+        }),
+        makeTask({
+          runId: "base-1111",
+          taskId: "t-only-base",
+          ok: false,
+          elapsedMs: 5_000,
+          steps: 2,
+          toolCalls: 2,
+          inputTokens: 500,
+          outputTokens: 100,
+          cacheReadTokens: 0,
+          totalTokens: 600,
+        }),
+      ],
+      events: [],
+    };
+
+    const cand: BenchmarkRunDetail = {
+      run: makeRun({ id: "cand-2222", preset: "DSH-OPS (PTC)", model: "deepseek-chat" }),
+      tasks: [
+        makeTask({
+          runId: "cand-2222",
+          taskId: "t1",
+          ok: true,
+          elapsedMs: 8_000,
+          steps: 2,
+          toolCalls: 3,
+          inputTokens: 800,
+          outputTokens: 150,
+          cacheReadTokens: 600,
+          totalTokens: 950,
+        }),
+      ],
+      events: [],
+    };
+
+    const report = buildPairedReport(base, cand);
+    expect(report.commonCount).toBe(1);
+    expect(report.totalUnionCount).toBe(2);
+    expect(report.totals.pairedCount).toBe(1);
+    expect(report.totals.baseTokens).toBe(1200);
+    expect(report.totals.candTokens).toBe(950);
+    expect(report.totals.buckets.input).toMatchObject({ base: 1000, cand: 800 });
+
+    const md = formatDshOpsReportMarkdown(report);
+    expect(md).toContain("# DSH-OPS Benchmark Report");
+    expect(md).toContain("## Per-task pairs");
+    expect(md).toContain("## Per-task bucket detail");
+    expect(md).toContain("**TOTAL**");
+    expect(md).toContain("#3fb950");
+    expect(md).toContain("#f85149");
+    expect(md).toContain("(仅基准)");
+
+    const commonOnly = buildPairedReport(base, cand, { onlyCommon: true });
+    expect(commonOnly.rows.map((r) => r.taskId)).toEqual(["t1"]);
+
+    expect(reportFileName(Date.UTC(2026, 11, 19, 6, 30, 0))).toBe(
+      "DSH-Benchmark-Report-2026-12-19T06-30-00Z.md",
+    );
   });
 });

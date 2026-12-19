@@ -20,19 +20,70 @@ type Listener = (payload: unknown) => void;
 export function createMemoryPlatform(): Platform {
   const listeners = new Map<string, Set<Listener>>();
 
+  const now = new Date().toISOString();
   const testPresets = new Map<string, TestPreset>();
-  testPresets.set("default", {
-    id: "default",
-    name: "默认预设",
-    agentMode: "standard",
-    permission: "full",
-    terminalVersion: "powershell5",
-    isDefault: true,
-    plugins: [],
-    runMode: "desktop",
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  });
+  const seededPresets: TestPreset[] = [
+    {
+      id: "default",
+      name: "默认预设",
+      agentMode: "standard",
+      permission: "full",
+      terminalVersion: "powershell5",
+      isDefault: true,
+      plugins: [],
+      runMode: "desktop",
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "default-ptc",
+      name: "默认 PTC",
+      agentMode: "ptc",
+      permission: "full",
+      terminalVersion: "powershell5",
+      isDefault: true,
+      plugins: [],
+      runMode: "desktop",
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "dsh-ops-default",
+      name: "DSH-OPS 默认",
+      agentMode: "standard",
+      permission: "full",
+      terminalVersion: "niubash",
+      isDefault: false,
+      plugins: ["dsh-ops"],
+      runMode: "desktop",
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "dsh-ops-ptc",
+      name: "DSH-OPS (PTC)",
+      agentMode: "ops-ptc",
+      permission: "full",
+      terminalVersion: "niubash",
+      isDefault: false,
+      plugins: ["dsh-ops"],
+      runMode: "desktop",
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+  for (const preset of seededPresets) {
+    testPresets.set(preset.id, preset);
+  }
+
+  function presetSortRank(preset: TestPreset): number {
+    if (preset.isDefault) {
+      if (preset.name === "默认预设") return 0;
+      if (preset.name === "默认 PTC") return 1;
+      return 2;
+    }
+    return 3;
+  }
 
   let settings: Settings = {
     theme: "dark",
@@ -99,15 +150,21 @@ export function createMemoryPlatform(): Platform {
         }
 
         case "test_preset_list":
-          return Array.from(testPresets.values()) as T;
+          return Array.from(testPresets.values()).sort((left, right) => {
+            const rankDiff = presetSortRank(left) - presetSortRank(right);
+            if (rankDiff !== 0) return rankDiff;
+            const timeDiff = left.createdAt.localeCompare(right.createdAt);
+            if (timeDiff !== 0) return timeDiff;
+            return left.id.localeCompare(right.id);
+          }) as T;
 
         case "test_preset_upsert": {
           const request = payload as TestPresetUpsertReq | undefined;
           if (!request?.preset) throw new Error("preset is required");
           const input = request.preset;
           const existing = input.id ? testPresets.get(input.id) : undefined;
-          if (existing?.isDefault && input.name.trim() !== existing.name) {
-            throw new RpcError("validation", "默认预设不能改名");
+          if (existing?.isDefault) {
+            throw new RpcError("validation", "基准预设不能编辑");
           }
           const preset: TestPreset = {
             id: existing?.id ?? input.id ?? crypto.randomUUID(),
@@ -136,7 +193,7 @@ export function createMemoryPlatform(): Platform {
           if (!request?.id) throw new Error("id is required");
           const existing = testPresets.get(request.id);
           if (!existing) return undefined as T;
-          if (existing.isDefault) throw new RpcError("validation", "默认预设不能删除");
+          if (existing.isDefault) throw new RpcError("validation", "基准预设不能删除");
           testPresets.delete(request.id);
           emit(modelPayload({ modelType: "test_preset", data: existing }, { type: "delete" }));
           return undefined as T;

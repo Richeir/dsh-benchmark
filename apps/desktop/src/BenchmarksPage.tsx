@@ -69,7 +69,6 @@ export function BenchmarksPage({ platform, onRunStarted }: BenchmarksPageProps) 
       .then(([items, saved]) => {
         if (!active) return;
         setCatalog(items);
-        setTasks(items.map((item) => item.id));
         setPreset(saved.defaultPreset ?? "OPS (PTC)");
         setTimeoutSeconds(
           saved.defaultTimeoutMs === null ? "" : String(Math.round(saved.defaultTimeoutMs / 1000)),
@@ -198,7 +197,7 @@ export function BenchmarksPage({ platform, onRunStarted }: BenchmarksPageProps) 
         }}
       >
           <section className="check-card bench-card" aria-label="选择评测任务">
-            <header className="check-card-header">
+            <header className="check-card-header bench-task-card-header">
               <div>
                 <h3>选择评测任务</h3>
                 <p className="check-card-subtitle">
@@ -248,7 +247,7 @@ export function BenchmarksPage({ platform, onRunStarted }: BenchmarksPageProps) 
           </section>
 
           <section className="check-card bench-card" aria-label="运行参数与启动">
-            <header className="check-card-header">
+            <header className="check-card-header bench-task-card-header">
               <div>
                 <h3>运行参数与启动</h3>
                 <p className="check-card-subtitle">

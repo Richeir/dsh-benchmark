@@ -130,6 +130,94 @@ fn changes_path(root: &Path) -> PathBuf {
     root.join("changes.jsonl")
 }
 
+const BASELINE_STANDARD_NAME: &str = "默认预设";
+const BASELINE_PTC_NAME: &str = "默认 PTC";
+
+fn seed_preset(
+    name: &str,
+    agent_mode: &str,
+    permission: &str,
+    terminal_version: &str,
+    is_default: bool,
+    plugins: Vec<String>,
+    now: &str,
+) -> TestPreset {
+    TestPreset {
+        id: Uuid::new_v4().to_string(),
+        name: name.to_string(),
+        agent_mode: agent_mode.to_string(),
+        permission: permission.to_string(),
+        terminal_version: terminal_version.to_string(),
+        is_default,
+        plugins,
+        run_mode: "desktop".to_string(),
+        created_at: now.to_string(),
+        updated_at: now.to_string(),
+    }
+}
+
+fn preset_sort_rank(preset: &TestPreset) -> u8 {
+    if preset.is_default {
+        if preset.name == BASELINE_STANDARD_NAME {
+            0
+        } else if preset.name == BASELINE_PTC_NAME {
+            1
+        } else {
+            2
+        }
+    } else {
+        3
+    }
+}
+
+fn base_presets(now: &str) -> Vec<TestPreset> {
+    vec![
+        seed_preset(
+            BASELINE_STANDARD_NAME,
+            "standard",
+            "full",
+            "powershell5",
+            true,
+            Vec::new(),
+            now,
+        ),
+        seed_preset(
+            BASELINE_PTC_NAME,
+            "ptc",
+            "full",
+            "powershell5",
+            true,
+            Vec::new(),
+            now,
+        ),
+        seed_preset(
+            "DSH-OPS 默认",
+            "standard",
+            "full",
+            "niubash",
+            false,
+            vec!["dsh-ops".to_string()],
+            now,
+        ),
+        seed_preset(
+            "DSH-OPS (PTC)",
+            "ops-ptc",
+            "full",
+            "niubash",
+            false,
+            vec!["dsh-ops".to_string()],
+            now,
+        ),
+    ]
+}
+
+fn sort_test_presets(presets: &mut [TestPreset]) {
+    presets.sort_by(|left, right| {
+        (preset_sort_rank(left), &left.created_at, &left.id)
+            .cmp(&(preset_sort_rank(right), &right.created_at, &right.id))
+    });
+}
+
 #[derive(Serialize, Deserialize)]
 struct PresetDoc {
     #[serde(default)]
@@ -205,25 +293,63 @@ impl QueryManager {
         let mut presets_doc = self.load_presets()?;
         if presets_doc.presets.is_empty() {
             let now = utc_now();
-            let preset = TestPreset {
-                id: Uuid::new_v4().to_string(),
-                name: "默认预设".to_string(),
-                agent_mode: "standard".to_string(),
-                permission: "full".to_string(),
-                terminal_version: "powershell5".to_string(),
-                is_default: true,
-                plugins: Vec::new(),
-                run_mode: "desktop".to_string(),
-                created_at: now.clone(),
-                updated_at: now.clone(),
-            };
-            presets_doc.presets.push(preset.clone());
+            let seeded = base_presets(&now);
+            for preset in seeded {
+                presets_doc.presets.push(preset.clone());
+                events.push(ModelPayload {
+                    model: AnyModel::TestPreset(preset),
+                    change: ModelChange::Upsert { created: true },
+                    update_source: UpdateSource::Background,
+                });
+            }
             self.write_presets_file(&presets_doc)?;
-            events.push(ModelPayload {
-                model: AnyModel::TestPreset(preset),
-                change: ModelChange::Upsert { created: true },
-                update_source: UpdateSource::Background,
-            });
+        } else {
+            let now = utc_now();
+            let mut dirty = false;
+
+            let baselines: [(&str, &str); 2] = [
+                (BASELINE_STANDARD_NAME, "standard"),
+                (BASELINE_PTC_NAME, "ptc"),
+            ];
+            for (name, agent_mode) in baselines {
+                if let Some(existing) = presets_doc
+                    .presets
+                    .iter_mut()
+                    .find(|preset| preset.name == name)
+                {
+                    if !existing.is_default {
+                        existing.is_default = true;
+                        existing.updated_at = now.clone();
+                        dirty = true;
+                        events.push(ModelPayload {
+                            model: AnyModel::TestPreset(existing.clone()),
+                            change: ModelChange::Upsert { created: false },
+                            update_source: UpdateSource::Background,
+                        });
+                    }
+                } else {
+                    let preset = seed_preset(
+                        name,
+                        agent_mode,
+                        "full",
+                        "powershell5",
+                        true,
+                        Vec::new(),
+                        &now,
+                    );
+                    presets_doc.presets.push(preset.clone());
+                    dirty = true;
+                    events.push(ModelPayload {
+                        model: AnyModel::TestPreset(preset),
+                        change: ModelChange::Upsert { created: true },
+                        update_source: UpdateSource::Background,
+                    });
+                }
+            }
+
+            if dirty {
+                self.write_presets_file(&presets_doc)?;
+            }
         }
 
         prune_retired_outbox_models(&self.inner.root)?;
@@ -270,9 +396,7 @@ impl QueryManager {
     pub fn list_test_presets(&self) -> Result<Vec<TestPreset>> {
         let _lock = self.lock();
         let mut presets = self.load_presets()?.presets;
-        presets.sort_by(|left, right| {
-            (&left.created_at, &left.id).cmp(&(&right.created_at, &right.id))
-        });
+        sort_test_presets(&mut presets);
         Ok(presets)
     }
 
@@ -291,9 +415,8 @@ impl QueryManager {
         let existing = doc.presets.iter().find(|preset| preset.id == id);
         if let Some(existing) = existing
             && existing.is_default
-            && existing.name != input.name
         {
-            return Err(Error::Validation("默认预设不能改名".to_string()));
+            return Err(Error::Validation("基准预设不能编辑".to_string()));
         }
 
         let now = utc_now();
@@ -333,7 +456,7 @@ impl QueryManager {
             return Ok(());
         };
         if doc.presets[position].is_default {
-            return Err(Error::Validation("默认预设不能删除".to_string()));
+            return Err(Error::Validation("基准预设不能删除".to_string()));
         }
         let preset = doc.presets.remove(position);
         self.write_presets_file(&doc)?;
@@ -447,7 +570,79 @@ mod tests {
     fn bootstrap_is_idempotent() {
         let (database, _rx) = test_db();
         database.bootstrap().expect("second bootstrap");
-        assert_eq!(database.list_test_presets().expect("presets").len(), 1);
+        let presets = database.list_test_presets().expect("presets");
+        assert_eq!(presets.len(), 4);
+        assert_eq!(presets[0].name, "默认预设");
+        assert!(presets[0].is_default);
+        assert_eq!(presets[1].name, "默认 PTC");
+        assert!(presets[1].is_default);
+        assert!(!presets[2].is_default);
+        assert!(!presets[3].is_default);
+        let optional_names: std::collections::HashSet<&str> =
+            presets[2..].iter().map(|p| p.name.as_str()).collect();
+        assert!(optional_names.contains("DSH-OPS 默认"));
+        assert!(optional_names.contains("DSH-OPS (PTC)"));
+    }
+
+    #[test]
+    fn bootstrap_upgrades_existing_default_ptc_and_orders_baselines_first() {
+        let root = std::env::temp_dir().join(format!("dsh-core-upgrade-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).expect("root");
+        let doc = PresetDoc {
+            presets: vec![
+                TestPreset {
+                    id: "std".to_string(),
+                    name: "默认预设".to_string(),
+                    agent_mode: "standard".to_string(),
+                    permission: "full".to_string(),
+                    terminal_version: "powershell5".to_string(),
+                    is_default: true,
+                    plugins: Vec::new(),
+                    run_mode: "desktop".to_string(),
+                    created_at: "2026-12-13 07:28:12".to_string(),
+                    updated_at: "2026-12-13 07:28:12".to_string(),
+                },
+                TestPreset {
+                    id: "ops-ptc".to_string(),
+                    name: "DSH-OPS (PTC)".to_string(),
+                    agent_mode: "ops-ptc".to_string(),
+                    permission: "full".to_string(),
+                    terminal_version: "niubash".to_string(),
+                    is_default: false,
+                    plugins: vec!["dsh-ops".to_string()],
+                    run_mode: "desktop".to_string(),
+                    created_at: "2026-12-13 07:33:15".to_string(),
+                    updated_at: "2026-12-19 06:12:59".to_string(),
+                },
+                TestPreset {
+                    id: "ptc".to_string(),
+                    name: "默认 PTC".to_string(),
+                    agent_mode: "ptc".to_string(),
+                    permission: "full".to_string(),
+                    terminal_version: "powershell5".to_string(),
+                    is_default: false,
+                    plugins: Vec::new(),
+                    run_mode: "desktop".to_string(),
+                    created_at: "2026-12-19 06:10:39".to_string(),
+                    updated_at: "2026-12-19 06:11:01".to_string(),
+                },
+            ],
+        };
+        write_document(&presets_path(&root), &doc).expect("write presets");
+
+        let (events_tx, _events_rx) = mpsc::channel();
+        let database = QueryManager::new(root.clone(), events_tx);
+        database.bootstrap().expect("bootstrap");
+
+        let listed = database.list_test_presets().expect("presets");
+        assert_eq!(listed.len(), 3);
+        assert_eq!(listed[0].id, "std");
+        assert!(listed[0].is_default);
+        assert_eq!(listed[1].id, "ptc");
+        assert!(listed[1].is_default);
+        assert_eq!(listed[2].id, "ops-ptc");
+        assert!(!listed[2].is_default);
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]
@@ -551,7 +746,7 @@ mod tests {
     fn test_preset_round_trip() {
         let (database, _rx) = test_db();
         let seeded = database.list_test_presets().expect("presets");
-        assert_eq!(seeded.len(), 1);
+        assert_eq!(seeded.len(), 4);
 
         let source = UpdateSource::Window {
             label: "main".to_string(),
@@ -591,37 +786,38 @@ mod tests {
         assert_eq!(updated.name, "改名后的预设");
 
         let listed = database.list_test_presets().expect("presets");
-        assert_eq!(listed.len(), 2);
+        assert_eq!(listed.len(), 5);
         assert!(listed.iter().any(|candidate| candidate.id == preset.id));
     }
 
     #[test]
-    fn test_preset_default_cannot_be_renamed() {
+    fn test_preset_baseline_cannot_be_edited() {
         let (database, _rx) = test_db();
         let source = UpdateSource::Window {
             label: "main".to_string(),
         };
-        let seeded = database.list_test_presets().expect("presets").remove(0);
+        let seeded = database.list_test_presets().expect("presets");
+        for baseline in &seeded[..2] {
+            assert!(baseline.is_default);
 
-        let rejected = database.upsert_test_preset(
-            TestPresetInput {
-                id: Some(seeded.id.clone()),
-                name: "改名后的默认预设".to_string(),
-                agent_mode: seeded.agent_mode.clone(),
-                permission: seeded.permission.clone(),
-                terminal_version: seeded.terminal_version.clone(),
-                plugins: Vec::new(),
-                run_mode: "desktop".to_string(),
-            },
-            &source,
-        );
-        assert!(matches!(rejected, Err(Error::Validation(_))));
-
-        let updated = database
-            .upsert_test_preset(
+            let rename_rejected = database.upsert_test_preset(
                 TestPresetInput {
-                    id: Some(seeded.id.clone()),
-                    name: seeded.name.clone(),
+                    id: Some(baseline.id.clone()),
+                    name: format!("改名后的 {}", baseline.name),
+                    agent_mode: baseline.agent_mode.clone(),
+                    permission: baseline.permission.clone(),
+                    terminal_version: baseline.terminal_version.clone(),
+                    plugins: baseline.plugins.clone(),
+                    run_mode: baseline.run_mode.clone(),
+                },
+                &source,
+            );
+            assert!(matches!(rename_rejected, Err(Error::Validation(_))));
+
+            let edit_rejected = database.upsert_test_preset(
+                TestPresetInput {
+                    id: Some(baseline.id.clone()),
+                    name: baseline.name.clone(),
                     agent_mode: "standard".to_string(),
                     permission: "workspace".to_string(),
                     terminal_version: "niubash".to_string(),
@@ -629,13 +825,9 @@ mod tests {
                     run_mode: "headless".to_string(),
                 },
                 &source,
-            )
-            .expect("update");
-        assert_eq!(updated.name, seeded.name);
-        assert_eq!(updated.permission, "workspace");
-        assert_eq!(updated.terminal_version, "niubash");
-        assert_eq!(updated.plugins, vec!["dsh-live-compact".to_string()]);
-        assert_eq!(updated.run_mode, "headless");
+            );
+            assert!(matches!(edit_rejected, Err(Error::Validation(_))));
+        }
     }
 
     #[test]
@@ -645,12 +837,30 @@ mod tests {
         let source = UpdateSource::Window {
             label: "main".to_string(),
         };
-        let seeded = database.list_test_presets().expect("presets").remove(0);
-        assert!(seeded.is_default);
+        let seeded = database.list_test_presets().expect("presets");
+        assert_eq!(seeded.len(), 4);
+        assert!(seeded[0].is_default);
+        assert!(seeded[1].is_default);
 
-        let rejected = database.delete_test_preset(&seeded.id, &source);
-        assert!(matches!(rejected, Err(Error::Validation(_))));
-        assert_eq!(database.list_test_presets().expect("presets").len(), 1);
+        assert!(matches!(
+            database.delete_test_preset(&seeded[0].id, &source),
+            Err(Error::Validation(_))
+        ));
+        assert!(matches!(
+            database.delete_test_preset(&seeded[1].id, &source),
+            Err(Error::Validation(_))
+        ));
+        assert_eq!(database.list_test_presets().expect("presets").len(), 4);
+
+        let optional = seeded.iter().find(|p| p.name == "DSH-OPS 默认").expect("ops default");
+        database
+            .delete_test_preset(&optional.id, &source)
+            .expect("delete optional");
+        assert_eq!(database.list_test_presets().expect("presets").len(), 3);
+
+        // Re-running bootstrap must not re-add deleted optional base presets.
+        database.bootstrap().expect("re-bootstrap");
+        assert_eq!(database.list_test_presets().expect("presets").len(), 3);
 
         let created = database
             .upsert_test_preset(
@@ -673,8 +883,9 @@ mod tests {
             .delete_test_preset(&created.id, &source)
             .expect("delete");
         let listed = database.list_test_presets().expect("presets");
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, seeded.id);
+        assert_eq!(listed.len(), 3);
+        assert!(listed.iter().any(|p| p.id == seeded[0].id));
+        assert!(listed.iter().any(|p| p.id == seeded[1].id));
 
         let payload = rx.try_recv().expect("delete event");
         assert!(matches!(payload.change, ModelChange::Delete));

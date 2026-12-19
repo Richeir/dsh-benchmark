@@ -95,6 +95,7 @@ async function main(): Promise<number> {
       ["性能测试", "基准运行需要 Tauri 桌面宿主"],
       ["环境诊断", "系统测试状态"],
       ["运行记录", "浏览器预览不读取运行历史"],
+      ["测试报告", "浏览器预览不读取运行历史"],
       ["设置", "配置存储"],
     ];
     for (const [label, expected] of pages) {

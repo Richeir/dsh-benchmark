@@ -167,7 +167,7 @@ export function TestPresets({ platform }: TestPresetsProps) {
       >
     >,
   ) {
-    if (!activePreset) return;
+    if (!activePreset || activePreset.isDefault) return;
 
     setPresets((current) =>
       current.map((preset) =>
@@ -179,7 +179,7 @@ export function TestPresets({ platform }: TestPresetsProps) {
   }
 
   function togglePlugin(value: string) {
-    if (!activePreset) return;
+    if (!activePreset || activePreset.isDefault) return;
 
     const plugins = activePreset.plugins.includes(value)
       ? activePreset.plugins.filter((plugin) => plugin !== value)
@@ -319,7 +319,10 @@ export function TestPresets({ platform }: TestPresetsProps) {
                   }
                   onClick={() => selectPreset(preset.id)}
                 >
-                  <span className="preset-name">{preset.name}</span>
+                  <span className="preset-item-head">
+                    <span className="preset-name">{preset.name}</span>
+                    {preset.isDefault ? <span className="preset-baseline-badge">基准</span> : null}
+                  </span>
                   <span className="preset-summary">
                     {AGENT_LABELS[preset.agentMode] ?? preset.agentMode} ·{" "}
                     {PERMISSION_LABELS[preset.permission] ?? preset.permission} ·{" "}
@@ -363,7 +366,9 @@ export function TestPresets({ platform }: TestPresetsProps) {
                   ) : (
                     <>
                       <h2>{activePreset.name}</h2>
-                      {activePreset.isDefault ? null : (
+                      {activePreset.isDefault ? (
+                        <span className="preset-baseline-badge">基准</span>
+                      ) : (
                         <button
                           type="button"
                           className="icon-button"
@@ -385,22 +390,26 @@ export function TestPresets({ platform }: TestPresetsProps) {
                     {saveMessage}
                   </span>
                 ) : null}
-                <button
-                  className="primary-button"
-                  onClick={() => void saveActivePreset()}
-                  disabled={saving}
-                >
-                  {saving ? "保存中…" : "保存"}
-                </button>
-                {activePreset.isDefault ? null : (
-                  <button
-                    className="danger-button"
-                    onClick={requestDelete}
-                    disabled={deleting}
-                    aria-label={`删除预设 ${activePreset.name}`}
-                  >
-                    删除
-                  </button>
+                {activePreset.isDefault ? (
+                  <span className="preset-readonly-pill">内置基准 · 不可编辑</span>
+                ) : (
+                  <>
+                    <button
+                      className="primary-button"
+                      onClick={() => void saveActivePreset()}
+                      disabled={saving}
+                    >
+                      {saving ? "保存中…" : "保存"}
+                    </button>
+                    <button
+                      className="danger-button"
+                      onClick={requestDelete}
+                      disabled={deleting}
+                      aria-label={`删除预设 ${activePreset.name}`}
+                    >
+                      删除
+                    </button>
+                  </>
                 )}
               </div>
             </header>
@@ -411,11 +420,13 @@ export function TestPresets({ platform }: TestPresetsProps) {
                 {RUN_MODE_OPTIONS.map((option) => (
                   <label
                     key={option.value}
-                    className={
-                      activePreset.runMode === option.value
-                        ? "option-card is-selected"
-                        : "option-card"
-                    }
+                    className={[
+                      "option-card",
+                      activePreset.runMode === option.value ? "is-selected" : "",
+                      activePreset.isDefault ? "is-readonly" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                   >
                     <input
                       className="option-radio"
@@ -423,6 +434,7 @@ export function TestPresets({ platform }: TestPresetsProps) {
                       name="run-mode"
                       value={option.value}
                       checked={activePreset.runMode === option.value}
+                      disabled={activePreset.isDefault}
                       onChange={() => updateActivePreset({ runMode: option.value })}
                     />
                     <span className="option-title">{option.title}</span>
@@ -438,11 +450,13 @@ export function TestPresets({ platform }: TestPresetsProps) {
                 {AGENT_OPTIONS.map((option) => (
                   <label
                     key={option.value}
-                    className={
-                      activePreset.agentMode === option.value
-                        ? "option-card is-selected"
-                        : "option-card"
-                    }
+                    className={[
+                      "option-card",
+                      activePreset.agentMode === option.value ? "is-selected" : "",
+                      activePreset.isDefault ? "is-readonly" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                   >
                     <input
                       className="option-radio"
@@ -450,6 +464,7 @@ export function TestPresets({ platform }: TestPresetsProps) {
                       name="agent-mode"
                       value={option.value}
                       checked={activePreset.agentMode === option.value}
+                      disabled={activePreset.isDefault}
                       onChange={() => updateActivePreset({ agentMode: option.value })}
                     />
                     <span className="option-title">{option.title}</span>
@@ -465,11 +480,13 @@ export function TestPresets({ platform }: TestPresetsProps) {
                 {PERMISSION_OPTIONS.map((option) => (
                   <label
                     key={option.value}
-                    className={
-                      activePreset.permission === option.value
-                        ? "option-card is-selected"
-                        : "option-card"
-                    }
+                    className={[
+                      "option-card",
+                      activePreset.permission === option.value ? "is-selected" : "",
+                      activePreset.isDefault ? "is-readonly" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                   >
                     <input
                       className="option-radio"
@@ -477,6 +494,7 @@ export function TestPresets({ platform }: TestPresetsProps) {
                       name="permission-mode"
                       value={option.value}
                       checked={activePreset.permission === option.value}
+                      disabled={activePreset.isDefault}
                       onChange={() => updateActivePreset({ permission: option.value })}
                     />
                     <span className="option-title">{option.title}</span>
@@ -505,6 +523,7 @@ export function TestPresets({ platform }: TestPresetsProps) {
                         "option-card",
                         checked ? "is-selected" : "",
                         disabled ? "is-locked" : "",
+                        activePreset.isDefault ? "is-readonly" : "",
                       ]
                         .filter(Boolean)
                         .join(" ")}
@@ -515,7 +534,7 @@ export function TestPresets({ platform }: TestPresetsProps) {
                         name="terminal-version"
                         value={option.value}
                         checked={checked}
-                        disabled={disabled}
+                        disabled={activePreset.isDefault || disabled}
                         onChange={() => updateActivePreset({ terminalVersion: option.value })}
                       />
                       <span className="option-title">{option.title}</span>
@@ -534,7 +553,13 @@ export function TestPresets({ platform }: TestPresetsProps) {
                   return (
                     <label
                       key={option.value}
-                      className={enabled ? "option-card is-selected" : "option-card"}
+                      className={[
+                        "option-card",
+                        enabled ? "is-selected" : "",
+                        activePreset.isDefault ? "is-readonly" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
                     >
                       <input
                         className="option-radio"
@@ -542,6 +567,7 @@ export function TestPresets({ platform }: TestPresetsProps) {
                         name="plugins"
                         value={option.value}
                         checked={enabled}
+                        disabled={activePreset.isDefault}
                         onChange={() => togglePlugin(option.value)}
                       />
                       <span className="option-title">{option.title}</span>

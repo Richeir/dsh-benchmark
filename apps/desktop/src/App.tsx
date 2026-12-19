@@ -10,6 +10,7 @@ const TestPresets = lazy(() => import("./TestPresets").then((m) => ({ default: m
 const BenchmarksPage = lazy(() => import("./BenchmarksPage").then((m) => ({ default: m.BenchmarksPage })));
 const PluginDiagnosticsPage = lazy(() => import("./PluginDiagnosticsPage").then((m) => ({ default: m.PluginDiagnosticsPage })));
 const RunsPage = lazy(() => import("./RunsPage").then((m) => ({ default: m.RunsPage })));
+const ReportsPage = lazy(() => import("./ReportsPage").then((m) => ({ default: m.ReportsPage })));
 
 interface AppProps {
   store: ModelStore;
@@ -117,6 +118,27 @@ const MENU_ITEMS = [
         <path d="M4.5 18a8 8 0 1 1 15 0" />
         <path d="M12 18l4.2-5.6" />
         <circle cx="12" cy="18" r="1.4" />
+      </svg>
+    ),
+  },
+  {
+    id: "reports",
+    label: "测试报告",
+    icon: (
+      <svg
+        viewBox="0 0 24 24"
+        width="18"
+        height="18"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+        <path d="M14 2v6h6" />
+        <path d="M8 17v-3M12 17v-5M16 17v-2" />
       </svg>
     ),
   },
@@ -605,6 +627,12 @@ export function App({ store, platform }: AppProps) {
         <div className="page" hidden={activeMenuId !== "perf"}>
           <Suspense fallback={<p className="page-placeholder">加载中…</p>}>
             <RunsPage platform={platform} focusRunId={focusRunId} />
+          </Suspense>
+        </div>
+
+        <div className="page" hidden={activeMenuId !== "reports"}>
+          <Suspense fallback={<p className="page-placeholder">加载中…</p>}>
+            <ReportsPage platform={platform} />
           </Suspense>
         </div>
 
