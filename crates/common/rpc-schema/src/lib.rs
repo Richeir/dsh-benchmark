@@ -279,6 +279,20 @@ pub struct BenchmarkExportSessionRes {
 /// One page of the run's `events.ndjson`; the file stays the archive.
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+pub struct BenchmarkTaskCancelReq {
+    pub run_id: String,
+    pub task_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkTaskRerunReq {
+    pub run_id: String,
+    pub task_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct BenchmarkRunEventsReq {
     pub run_id: String,
     /// First line to return (0-based, oldest first); absent means 0.
@@ -407,6 +421,8 @@ pub struct RpcSchema {
     pub benchmark_run_list: (BenchmarkRunListReq, Vec<BenchmarkRun>),
     pub benchmark_run_get: (BenchmarkRunGetReq, BenchmarkRunDetail),
     pub benchmark_run_cancel: (BenchmarkRunCancelReq, ()),
+    pub benchmark_task_cancel: (BenchmarkTaskCancelReq, ()),
+    pub benchmark_task_rerun: (BenchmarkTaskRerunReq, ()),
     pub benchmark_run_delete: (BenchmarkRunDeleteReq, ()),
     pub benchmark_artifact_read: (BenchmarkArtifactReadReq, BenchmarkArtifactReadRes),
     pub benchmark_run_open_directory: (BenchmarkRunOpenDirectoryReq, ()),
@@ -443,6 +459,8 @@ pub const COMMANDS: &[&str] = &[
     "benchmark_run_list",
     "benchmark_run_get",
     "benchmark_run_cancel",
+    "benchmark_task_cancel",
+    "benchmark_task_rerun",
     "benchmark_run_delete",
     "benchmark_artifact_read",
     "benchmark_run_open_directory",

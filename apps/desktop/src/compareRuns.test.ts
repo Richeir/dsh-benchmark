@@ -61,6 +61,7 @@ function makeTask(overrides: Partial<BenchmarkTask> = {}): BenchmarkTask {
     turns: 2,
     steps: 4,
     toolCalls: 3,
+    toolCallsByName: {},
     inputTokens: 1000,
     outputTokens: 200,
     cacheReadTokens: 500,

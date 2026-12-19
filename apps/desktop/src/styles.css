@@ -3701,6 +3701,19 @@ button {
   border-color: var(--accent);
 }
 
+.bench-stop-btn {
+  padding: 2px 9px;
+  font-size: var(--fs-xxs);
+  font-weight: 600;
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  background: var(--danger-dim);
+}
+
+.bench-stop-btn:hover {
+  border-color: var(--danger);
+}
+
 @media (max-width: 960px) {
   .report-slots {
     grid-template-columns: 1fr;

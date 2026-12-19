@@ -258,6 +258,8 @@ export function createMemoryPlatform(): Platform {
         case "benchmark_run_get":
         case "benchmark_run_start":
         case "benchmark_run_cancel":
+        case "benchmark_task_cancel":
+        case "benchmark_task_rerun":
         case "benchmark_run_delete":
         case "benchmark_artifact_read":
         case "benchmark_run_open_directory":

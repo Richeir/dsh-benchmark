@@ -8,8 +8,8 @@ use app_rpc_schema::{
     BenchmarkProfileInspectReq, BenchmarkRunCancelReq, BenchmarkRunDeleteReq, BenchmarkRunDetail,
     BenchmarkRunEventsReq, BenchmarkRunEventsRes, BenchmarkRunGetReq, BenchmarkRunListReq,
     BenchmarkRunOpenDirectoryReq, BenchmarkRunStartReq, BenchmarkRunStartRes, BenchmarkSettings,
-    BenchmarkSettingsGetReq, BenchmarkSettingsSetReq, BenchmarkTaskCatalogItem,
-    BenchmarkTaskCatalogReq, DatabaseInfo, DatabaseInfoReq, OpenDatabaseDirectoryReq,
+    BenchmarkSettingsGetReq, BenchmarkSettingsSetReq, BenchmarkTaskCancelReq,
+    BenchmarkTaskCatalogItem, BenchmarkTaskCatalogReq, BenchmarkTaskRerunReq, DatabaseInfo, DatabaseInfoReq, OpenDatabaseDirectoryReq,
     PickDirectoryReq, PluginBuildInstallReq, PluginBuildInstallRes, PluginDiagnostics,
     PluginDiagnosticsReq, Settings, SettingsGetReq,
     SettingsSetReq, SystemStatus, SystemStatusReq, TestPreset, TestPresetDeleteReq,
@@ -123,6 +123,14 @@ pub fn build_router() -> RpcRouter<AppCtx> {
     router.register(
         "benchmark_run_cancel",
         rpc_handler_async!(benchmark_run_cancel),
+    );
+    router.register(
+        "benchmark_task_cancel",
+        rpc_handler_async!(benchmark_task_cancel),
+    );
+    router.register(
+        "benchmark_task_rerun",
+        rpc_handler_async!(benchmark_task_rerun),
     );
     router.register(
         "benchmark_run_delete",
@@ -299,6 +307,20 @@ async fn benchmark_run_cancel(
     request: BenchmarkRunCancelReq,
 ) -> Result<(), CommandError> {
     Ok(app_commands::benchmark_run_cancel(&ctx, request)?)
+}
+
+async fn benchmark_task_cancel(
+    ctx: AppCtx,
+    request: BenchmarkTaskCancelReq,
+) -> Result<(), CommandError> {
+    Ok(app_commands::benchmark_task_cancel(&ctx, request)?)
+}
+
+async fn benchmark_task_rerun(
+    ctx: AppCtx,
+    request: BenchmarkTaskRerunReq,
+) -> Result<(), CommandError> {
+    Ok(app_commands::benchmark_task_rerun(&ctx, request)?)
 }
 
 async fn benchmark_run_delete(

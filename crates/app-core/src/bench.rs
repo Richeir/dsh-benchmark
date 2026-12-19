@@ -449,7 +449,17 @@ impl QueryManager {
             let mut doc = self
                 .load_run(run_id)?
                 .ok_or_else(|| Error::NotFound(run_id.to_string()))?;
+            let disk_tasks = load_task_results_from_disk(artifact_dir, run_id);
+            if !disk_tasks.is_empty() {
+                let merged = merge_tasks(doc.tasks, disk_tasks, &mut doc.run.task_ids);
+                doc.run.total_tasks = doc.run.task_ids.len().max(merged.len()) as i32;
+                doc.run.passed = merged.iter().filter(|task| task.ok).count() as i32;
+                doc.run.failed = merged.iter().filter(|task| !task.ok).count() as i32;
+                doc.run.elapsed_ms = Some(merged.iter().map(|task| task.elapsed_ms).sum());
+                doc.tasks = merged;
+            }
             if doc.run.status == "cancelled" {
+                self.save_run(run_id, &doc)?;
                 return Ok(doc.run);
             }
             let message = log_tail(artifact_dir)
@@ -476,121 +486,107 @@ impl QueryManager {
             .load_run(run_id)?
             .ok_or_else(|| Error::NotFound(run_id.to_string()))?;
         let current = run_doc.run.status.clone();
-        let status = if doc.cancelled || current == "cancelled" {
+        let finished_at = doc.finished_at.clone().unwrap_or_else(utc_now);
+        let first_session = doc.tasks.iter().find_map(|task| task.session.as_ref());
+
+        let new_tasks: Vec<BenchmarkTask> = doc
+            .tasks
+            .iter()
+            .map(|task| summary_task_to_benchmark_task(run_id, task))
+            .collect();
+
+        // Merge newly imported tasks into existing tasks so in-place single-task reruns
+        // preserve all untouched sibling task results.
+        let merged = merge_tasks(run_doc.tasks, new_tasks, &mut run_doc.run.task_ids);
+
+        let passed = merged.iter().filter(|task| task.ok).count() as i32;
+        let failed = merged.iter().filter(|task| !task.ok).count() as i32;
+        let total_tasks = run_doc.run.task_ids.len().max(merged.len()) as i32;
+        let cancelled = doc.cancelled || current == "cancelled";
+        let status = if cancelled {
             "cancelled"
-        } else if doc.ok {
+        } else if merged.len() as i32 >= total_tasks && failed == 0 && doc.error.is_none() {
             "completed"
         } else {
             "failed"
         };
-        let finished_at = doc.finished_at.clone().unwrap_or_else(utc_now);
-        let first_session = doc.tasks.iter().find_map(|task| task.session.as_ref());
 
         run_doc.run.status = status.to_string();
         run_doc.run.finished_at = Some(finished_at);
-        run_doc.run.elapsed_ms = Some(doc.tasks.iter().map(|task| task.elapsed_ms).sum());
-        run_doc.run.total_tasks = doc.tasks.len() as i32;
-        run_doc.run.passed = doc.passed;
-        run_doc.run.failed = doc.failed;
-        run_doc.run.cancelled = doc.cancelled || current == "cancelled";
-        run_doc.run.model = first_session.and_then(|session| session.model.clone());
-        run_doc.run.provider = first_session.and_then(|session| session.provider.clone());
-        run_doc.run.app_version = doc.app.as_ref().and_then(|app| app.app_version.clone());
-        run_doc.run.dsh_build = doc
+        run_doc.run.elapsed_ms = Some(merged.iter().map(|task| task.elapsed_ms).sum());
+        run_doc.run.total_tasks = total_tasks;
+        run_doc.run.passed = passed;
+        run_doc.run.failed = failed;
+        run_doc.run.cancelled = cancelled;
+        if let Some(model) = first_session.and_then(|session| session.model.clone()) {
+            run_doc.run.model = Some(model);
+        }
+        if let Some(provider) = first_session.and_then(|session| session.provider.clone()) {
+            run_doc.run.provider = Some(provider);
+        }
+        if let Some(app_version) = doc.app.as_ref().and_then(|app| app.app_version.clone()) {
+            run_doc.run.app_version = Some(app_version);
+        }
+        if let Some(dsh_build) = doc.app.as_ref().and_then(|app| app.dsh_build_commit.clone()) {
+            run_doc.run.dsh_build = Some(dsh_build);
+        }
+        if let Some(patch_sha) = doc
             .app
             .as_ref()
-            .and_then(|app| app.dsh_build_commit.clone());
-        run_doc.run.profile_patch_sha = doc
+            .and_then(|app| app.profile_patch_sha256.clone())
+        {
+            run_doc.run.profile_patch_sha = Some(patch_sha);
+        }
+        if let Some(cordis_sha) = doc
             .app
             .as_ref()
-            .and_then(|app| app.profile_patch_sha256.clone());
-        run_doc.run.profile_cordis_sha = doc
-            .app
-            .as_ref()
-            .and_then(|app| app.profile_cordis_sha256.clone());
+            .and_then(|app| app.profile_cordis_sha256.clone())
+        {
+            run_doc.run.profile_cordis_sha = Some(cordis_sha);
+        }
         run_doc.summary_json = Some(summary_text);
         run_doc.run.error = doc.error.clone();
-
-        run_doc.tasks = doc
-            .tasks
-            .iter()
-            .map(|task| {
-                let session = task.session.as_ref();
-                let attempts: Vec<BenchmarkAttempt> = task
-                    .attempts
-                    .iter()
-                    .map(|attempt| BenchmarkAttempt {
-                        attempt: attempt.attempt,
-                        ok: attempt.ok,
-                        completed: attempt.completed,
-                        timed_out: attempt.timed_out,
-                        cancelled: attempt.cancelled,
-                        elapsed_ms: attempt.elapsed_ms,
-                        total_tokens: attempt
-                            .session
-                            .as_ref()
-                            .map(|summary| summary.total_tokens)
-                            .unwrap_or(0),
-                        transcript_path: attempt.transcript_path.clone(),
-                        session_path: attempt
-                            .session
-                            .as_ref()
-                            .and_then(|summary| summary.path.clone()),
-                        error: attempt.error.clone(),
-                    })
-                    .collect();
-                let passed_count = if attempts.is_empty() {
-                    i32::from(task.ok)
-                } else {
-                    attempts.iter().filter(|attempt| attempt.ok).count() as i32
-                };
-                BenchmarkTask {
-                    run_id: run_id.to_string(),
-                    task_id: task.task_id.clone(),
-                    title: task.title.clone(),
-                    prompt: task.prompt.clone(),
-                    workspace: task.workspace.clone(),
-                    workspace_title: task.workspace_title.clone(),
-                    fixture_sha256: task.fixture_sha256.clone(),
-                    transcript_path: task.transcript_path.clone(),
-                    started_at: task.started_at.clone(),
-                    finished_at: task.finished_at.clone(),
-                    elapsed_ms: task.elapsed_ms,
-                    completed: task.completed,
-                    timed_out: task.timed_out,
-                    cancelled: task.cancelled,
-                    workspace_cwd_matches: task.workspace_cwd_matches,
-                    ok: task.ok,
-                    turns: session.map(|session| session.turns).unwrap_or(0),
-                    steps: session.map(|session| session.steps).unwrap_or(0),
-                    tool_calls: session.map(|session| session.tool_calls).unwrap_or(0),
-                    tool_calls_by_name: session
-                        .map(|session| session.tool_calls_by_name.clone())
-                        .filter(|map| !map.is_empty())
-                        .unwrap_or_else(|| {
-                            extract_tool_calls_from_transcript(Path::new(&task.transcript_path))
-                        }),
-                    input_tokens: session.map(|session| session.input_tokens).unwrap_or(0),
-                    output_tokens: session.map(|session| session.output_tokens).unwrap_or(0),
-                    cache_read_tokens: session
-                        .map(|session| session.cache_read_tokens)
-                        .unwrap_or(0),
-                    total_tokens: session.map(|session| session.total_tokens).unwrap_or(0),
-                    model: session.and_then(|session| session.model.clone()),
-                    provider: session.and_then(|session| session.provider.clone()),
-                    preset: session.and_then(|session| session.agent_preset.clone()),
-                    session_path: session.and_then(|session| session.path.clone()),
-                    session_cwd: session.and_then(|session| session.cwd.clone()),
-                    verify: task.verify.clone(),
-                    error: task.error.clone(),
-                    passed_count,
-                    attempts,
-                }
-            })
-            .collect();
+        run_doc.tasks = merged;
         self.save_run(run_id, &run_doc)?;
 
         Ok(run_doc.run)
+    }
+
+    /// Re-open an existing run session so a single task can be rerun in-place
+    /// without discarding sibling task results or creating a new run entry.
+    pub fn reopen_benchmark_run_for_task(
+        &self,
+        run_id: &str,
+        task_id: &str,
+    ) -> Result<BenchmarkRun> {
+        let _lock = self.lock();
+        let mut doc = self
+            .load_run(run_id)?
+            .ok_or_else(|| Error::NotFound(run_id.to_string()))?;
+        if doc.run.status == "running" {
+            return Err(Error::Validation("该运行正在进行中".to_string()));
+        }
+        let artifact_dir = Path::new(&doc.run.artifact_dir).to_path_buf();
+        let disk_tasks: Vec<BenchmarkTask> = load_task_results_from_disk(&artifact_dir, run_id)
+            .into_iter()
+            .filter(|task| task.task_id != task_id)
+            .collect();
+        if !disk_tasks.is_empty() {
+            doc.tasks = merge_tasks(doc.tasks, disk_tasks, &mut doc.run.task_ids);
+        }
+        doc.tasks.retain(|task| task.task_id != task_id);
+        if !doc.run.task_ids.iter().any(|id| id == task_id) {
+            doc.run.task_ids.push(task_id.to_string());
+        }
+        doc.run.status = "running".to_string();
+        doc.run.finished_at = None;
+        doc.run.cancelled = false;
+        doc.run.error = None;
+        doc.run.total_tasks = doc.run.task_ids.len() as i32;
+        doc.run.passed = doc.tasks.iter().filter(|task| task.ok).count() as i32;
+        doc.run.failed = doc.tasks.iter().filter(|task| !task.ok).count() as i32;
+        self.save_run(run_id, &doc)?;
+        Ok(doc.run)
     }
 
     pub fn mark_benchmark_cancelled(&self, run_id: &str, message: &str) -> Result<()> {
@@ -644,6 +640,130 @@ impl QueryManager {
         std::fs::remove_file(run_file(self.root(), run_id))?;
         Ok(Some(artifact))
     }
+}
+
+fn summary_task_to_benchmark_task(run_id: &str, task: &SummaryTask) -> BenchmarkTask {
+    let session = task.session.as_ref();
+    let attempts: Vec<BenchmarkAttempt> = task
+        .attempts
+        .iter()
+        .map(|attempt| BenchmarkAttempt {
+            attempt: attempt.attempt,
+            ok: attempt.ok,
+            completed: attempt.completed,
+            timed_out: attempt.timed_out,
+            cancelled: attempt.cancelled,
+            elapsed_ms: attempt.elapsed_ms,
+            total_tokens: attempt
+                .session
+                .as_ref()
+                .map(|summary| summary.total_tokens)
+                .unwrap_or(0),
+            transcript_path: attempt.transcript_path.clone(),
+            session_path: attempt
+                .session
+                .as_ref()
+                .and_then(|summary| summary.path.clone()),
+            error: attempt.error.clone(),
+        })
+        .collect();
+    let passed_count = if attempts.is_empty() {
+        i32::from(task.ok)
+    } else {
+        attempts.iter().filter(|attempt| attempt.ok).count() as i32
+    };
+    BenchmarkTask {
+        run_id: run_id.to_string(),
+        task_id: task.task_id.clone(),
+        title: task.title.clone(),
+        prompt: task.prompt.clone(),
+        workspace: task.workspace.clone(),
+        workspace_title: task.workspace_title.clone(),
+        fixture_sha256: task.fixture_sha256.clone(),
+        transcript_path: task.transcript_path.clone(),
+        started_at: task.started_at.clone(),
+        finished_at: task.finished_at.clone(),
+        elapsed_ms: task.elapsed_ms,
+        completed: task.completed,
+        timed_out: task.timed_out,
+        cancelled: task.cancelled,
+        workspace_cwd_matches: task.workspace_cwd_matches,
+        ok: task.ok,
+        turns: session.map(|session| session.turns).unwrap_or(0),
+        steps: session.map(|session| session.steps).unwrap_or(0),
+        tool_calls: session.map(|session| session.tool_calls).unwrap_or(0),
+        tool_calls_by_name: session
+            .map(|session| session.tool_calls_by_name.clone())
+            .filter(|map| !map.is_empty())
+            .unwrap_or_else(|| {
+                extract_tool_calls_from_transcript(Path::new(&task.transcript_path))
+            }),
+        input_tokens: session.map(|session| session.input_tokens).unwrap_or(0),
+        output_tokens: session.map(|session| session.output_tokens).unwrap_or(0),
+        cache_read_tokens: session
+            .map(|session| session.cache_read_tokens)
+            .unwrap_or(0),
+        total_tokens: session.map(|session| session.total_tokens).unwrap_or(0),
+        model: session.and_then(|session| session.model.clone()),
+        provider: session.and_then(|session| session.provider.clone()),
+        preset: session.and_then(|session| session.agent_preset.clone()),
+        session_path: session.and_then(|session| session.path.clone()),
+        session_cwd: session.and_then(|session| session.cwd.clone()),
+        verify: task.verify.clone(),
+        error: task.error.clone(),
+        passed_count,
+        attempts,
+    }
+}
+
+fn load_task_results_from_disk(artifact_dir: &Path, run_id: &str) -> Vec<BenchmarkTask> {
+    let tasks_dir = artifact_dir.join("tasks");
+    let Ok(entries) = std::fs::read_dir(tasks_dir) else {
+        return Vec::new();
+    };
+    let mut loaded = Vec::new();
+    for entry in entries.flatten() {
+        let result_path = entry.path().join("result.json");
+        let Ok(text) = std::fs::read_to_string(&result_path) else {
+            continue;
+        };
+        let Ok(summary_task) = serde_json::from_str::<SummaryTask>(&text) else {
+            continue;
+        };
+        loaded.push(summary_task_to_benchmark_task(run_id, &summary_task));
+    }
+    loaded
+}
+
+fn merge_tasks(
+    existing: Vec<BenchmarkTask>,
+    incoming: Vec<BenchmarkTask>,
+    task_ids: &mut Vec<String>,
+) -> Vec<BenchmarkTask> {
+    let new_ids: std::collections::HashSet<String> =
+        incoming.iter().map(|t| t.task_id.clone()).collect();
+    let mut merged: Vec<BenchmarkTask> = existing
+        .into_iter()
+        .filter(|t| !new_ids.contains(&t.task_id))
+        .collect();
+    merged.extend(incoming);
+    for task in &merged {
+        if !task_ids.iter().any(|id| id == &task.task_id) {
+            task_ids.push(task.task_id.clone());
+        }
+    }
+    let order: std::collections::HashMap<String, usize> = task_ids
+        .iter()
+        .enumerate()
+        .map(|(idx, id)| (id.clone(), idx))
+        .collect();
+    merged.sort_by_key(|task| {
+        (
+            order.get(&task.task_id).copied().unwrap_or(usize::MAX),
+            task.task_id.clone(),
+        )
+    });
+    merged
 }
 
 /// Generate the run id the app uses for the run document and artifact directory.
@@ -996,6 +1116,123 @@ mod tests {
         let artifact = database.delete_benchmark_run(run_id).expect("delete");
         assert_eq!(artifact.as_deref(), Some(dir.to_string_lossy().as_ref()));
         assert!(database.get_benchmark_run(run_id).expect("get").is_none());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn in_place_rerun_merges_single_task_and_preserves_siblings() {
+        let database = test_db();
+        let dir = artifact_dir("rerun-merge");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let run_id = "run-rerun";
+        database
+            .create_benchmark_run(
+                run_id,
+                &dir,
+                &dir,
+                None,
+                Some("DSH 默认"),
+                &["api-rename".to_string(), "csv-sum".to_string()],
+            )
+            .expect("create");
+
+        std::fs::write(
+            dir.join("summary.json"),
+            r#"{
+              "ok": false,
+              "passed": 1,
+              "failed": 1,
+              "cancelled": false,
+              "tasks": [
+                { "taskId": "api-rename", "ok": false, "elapsedMs": 5000, "completed": false, "verify": { "passed": false, "checks": [] } },
+                { "taskId": "csv-sum", "ok": true, "elapsedMs": 3000, "completed": true, "verify": { "passed": true, "checks": [] } }
+              ]
+            }"#,
+        )
+        .expect("initial summary");
+        let first = database.finish_benchmark_run(run_id, &dir).expect("first finish");
+        assert_eq!(first.status, "failed");
+        assert_eq!(first.passed, 1);
+        assert_eq!(first.failed, 1);
+
+        let reopened = database
+            .reopen_benchmark_run_for_task(run_id, "api-rename")
+            .expect("reopen");
+        assert_eq!(reopened.status, "running");
+        assert_eq!(reopened.passed, 1);
+        assert_eq!(reopened.failed, 0);
+
+        std::fs::write(
+            dir.join("summary.json"),
+            r#"{
+              "ok": true,
+              "passed": 1,
+              "failed": 0,
+              "cancelled": false,
+              "tasks": [
+                { "taskId": "api-rename", "ok": true, "elapsedMs": 4000, "completed": true, "verify": { "passed": true, "checks": [] } }
+              ]
+            }"#,
+        )
+        .expect("rerun summary");
+        let final_run = database.finish_benchmark_run(run_id, &dir).expect("final finish");
+        assert_eq!(final_run.status, "completed");
+        assert_eq!(final_run.total_tasks, 2);
+        assert_eq!(final_run.passed, 2);
+        assert_eq!(final_run.failed, 0);
+        assert_eq!(final_run.elapsed_ms, Some(7000));
+        let tasks = database.list_benchmark_tasks(run_id).expect("tasks");
+        assert_eq!(tasks.len(), 2);
+        assert!(tasks.iter().all(|t| t.ok));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn reopen_backfills_completed_sibling_results_without_summary() {
+        let database = test_db();
+        let dir = artifact_dir("rerun-backfill");
+        let csv_dir = dir.join("tasks").join("csv-sum");
+        let api_dir = dir.join("tasks").join("api-rename");
+        std::fs::create_dir_all(&csv_dir).expect("csv dir");
+        std::fs::create_dir_all(&api_dir).expect("api dir");
+        let run_id = "run-backfill";
+        database
+            .create_benchmark_run(
+                run_id,
+                &dir,
+                &dir,
+                None,
+                Some("DSH 默认"),
+                &["api-rename".to_string(), "csv-sum".to_string()],
+            )
+            .expect("create");
+
+        std::fs::write(
+            csv_dir.join("result.json"),
+            r#"{ "taskId": "csv-sum", "ok": true, "elapsedMs": 2500, "completed": true, "verify": { "passed": true, "checks": [] } }"#,
+        )
+        .expect("csv result");
+        std::fs::write(
+            api_dir.join("result.json"),
+            r#"{ "taskId": "api-rename", "ok": false, "cancelled": true, "elapsedMs": 4000, "completed": false, "verify": { "passed": false, "checks": [] } }"#,
+        )
+        .expect("api result");
+
+        // Run was cancelled before summary.json was written.
+        database
+            .mark_benchmark_cancelled(run_id, "cancelled by user")
+            .expect("cancel");
+
+        let reopened = database
+            .reopen_benchmark_run_for_task(run_id, "api-rename")
+            .expect("reopen");
+        assert_eq!(reopened.status, "running");
+        assert_eq!(reopened.passed, 1);
+        assert_eq!(reopened.failed, 0);
+        let tasks = database.list_benchmark_tasks(run_id).expect("tasks");
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].task_id, "csv-sum");
+        assert!(tasks[0].ok);
         std::fs::remove_dir_all(dir).ok();
     }
 }

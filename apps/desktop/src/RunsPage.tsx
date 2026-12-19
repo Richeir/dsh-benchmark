@@ -7,7 +7,6 @@ import type {
   BenchmarkRun,
   BenchmarkRunDetail,
   BenchmarkRunEventsRes,
-  BenchmarkRunStartRes,
   BenchmarkTask,
   TestPreset,
 } from "@app/shared";
@@ -34,6 +33,7 @@ const STATUS_LABELS: Record<string, string> = {
 interface ParsedEvent {
   kind: string;
   taskId?: string;
+  taskIds?: string[];
   at?: string;
   detail?: string;
   worker?: number;
@@ -57,6 +57,9 @@ function parseEvents(lines: readonly string[]): ParsedEvent[] {
         events.push({
           kind: typeof record.kind === "string" ? record.kind : "event",
           taskId: typeof record.taskId === "string" ? record.taskId : undefined,
+          taskIds: Array.isArray(record.taskIds)
+            ? record.taskIds.filter((item): item is string => typeof item === "string")
+            : undefined,
           at: typeof record.at === "string" ? record.at : undefined,
           detail: typeof record.error === "string" ? record.error : undefined,
           worker: typeof record.worker === "number" ? record.worker : undefined,
@@ -132,10 +135,20 @@ function deriveLiveTasks(
   }
 
   const runStillActive = selected.status === "running";
+  let latestRunStartTaskIds: Set<string> | null = null;
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const ev = events[i];
+    if (ev.kind === "run_start" && ev.taskIds && ev.taskIds.length > 0) {
+      latestRunStartTaskIds = new Set(ev.taskIds);
+      break;
+    }
+  }
 
   return orderedIds.map((taskId) => {
     const taskDetail = detailMap.get(taskId) ?? null;
     const taskEvents = eventsByTask.get(taskId) ?? [];
+    const inActiveBatch =
+      runStillActive && (latestRunStartTaskIds === null || latestRunStartTaskIds.has(taskId));
 
     if (taskDetail) {
       const status: LiveTaskStatus = taskDetail.cancelled
@@ -159,7 +172,7 @@ function deriveLiveTasks(
     let startedAtMs: number | null = null;
     let endedAtMs: number | null = null;
     let status: LiveTaskStatus = "pending";
-    let phase = runStillActive ? "排队等待" : "未执行";
+    let phase = inActiveBatch ? "排队等待" : "未执行";
     let tokens: number | null = null;
 
     for (const ev of taskEvents) {
@@ -200,6 +213,10 @@ function deriveLiveTasks(
         case "attempt_retry":
           status = "running";
           phase = ev.retry ? `失败重试中（第 ${ev.retry} 次）` : "失败重试中";
+          break;
+        case "task_cancel_requested":
+          status = "running";
+          phase = "正在停止…";
           break;
         case "task_end":
           if (ts !== null) endedAtMs = ts;
@@ -344,6 +361,7 @@ export function RunsPage({ platform, active = true, focusRunId }: RunsPageProps)
   const [loadingEvents, setLoadingEvents] = useState(false);
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [rerunningTaskId, setRerunningTaskId] = useState<string | null>(null);
+  const [stoppingTaskId, setStoppingTaskId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [batchMode, setBatchMode] = useState(false);
@@ -506,22 +524,32 @@ export function RunsPage({ platform, active = true, focusRunId }: RunsPageProps)
     }
   }
 
+  async function stopTask(taskId: string) {
+    if (!selected || stoppingTaskId !== null) return;
+    setStoppingTaskId(taskId);
+    setActionError(null);
+    try {
+      await platform.rpc("benchmark_task_cancel", {
+        runId: selected.id,
+        taskId,
+      });
+      await refresh();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setStoppingTaskId(null);
+    }
+  }
+
   async function rerunTask(taskId: string) {
     if (!selected || rerunningTaskId !== null) return;
     setRerunningTaskId(taskId);
     setActionError(null);
     try {
-      const response = await platform.rpc<BenchmarkRunStartRes>("benchmark_run_start", {
-        tasks: [taskId],
-        preset: selected.preset,
-        sourceHome: selected.sourceHome,
-        timeoutMs: null,
-        minimize: true,
-        concurrency: 1,
-        retries: 1,
+      await platform.rpc("benchmark_task_rerun", {
+        runId: selected.id,
+        taskId,
       });
-      selectedRef.current = response.runId;
-      setSelectedId(response.runId);
       setAllEvents(null);
       setAllEventsRunId(null);
       setExpandedTaskId(null);
@@ -955,6 +983,27 @@ export function RunsPage({ platform, active = true, focusRunId }: RunsPageProps)
                         <span className="bench-live-metric">{formatDuration(entry.elapsedMs)}</span>
                         {entry.tokens !== null ? (
                           <span className="bench-live-metric is-dim">{formatTokens(entry.tokens)} tok</span>
+                        ) : null}
+                        {selected?.status === "running" && entry.status === "running" ? (
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            className="ghost-button bench-stop-btn"
+                            aria-disabled={stoppingTaskId !== null}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (stoppingTaskId === null) void stopTask(entry.taskId);
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                if (stoppingTaskId === null) void stopTask(entry.taskId);
+                              }
+                            }}
+                          >
+                            {stoppingTaskId === entry.taskId ? "停止中…" : "停止"}
+                          </span>
                         ) : null}
                         {selected &&
                         selected.status !== "running" &&

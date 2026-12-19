@@ -8,8 +8,9 @@ use app_rpc_schema::{
     BenchmarkProfileInspectReq, BenchmarkRunCancelReq, BenchmarkRunDeleteReq, BenchmarkRunDetail,
     BenchmarkRunEventsReq, BenchmarkRunEventsRes, BenchmarkRunGetReq, BenchmarkRunListReq,
     BenchmarkRunOpenDirectoryReq, BenchmarkRunStartReq, BenchmarkRunStartRes,
-    BenchmarkSettingsGetReq, BenchmarkSettingsSetReq, BenchmarkTaskCatalogItem,
-    BenchmarkTaskCatalogReq, BenchmarkTaskPerformance, CheckState, DatabaseInfo, DatabaseInfoReq,
+    BenchmarkSettingsGetReq, BenchmarkSettingsSetReq, BenchmarkTaskCancelReq,
+    BenchmarkTaskCatalogItem, BenchmarkTaskCatalogReq, BenchmarkTaskPerformance,
+    BenchmarkTaskRerunReq, CheckState, DatabaseInfo, DatabaseInfoReq,
     OpenDatabaseDirectoryReq, PluginBuildInstallReq, PluginBuildInstallRes, PluginDiagnostics,
     PluginDiagnosticsReq, PluginStatus, ProfilePluginStatus, SettingsGetReq,
     SettingsSetReq, SystemCheck, SystemStatus, SystemStatusReq, TestPreset, TestPresetDeleteReq,
@@ -68,6 +69,7 @@ pub struct BenchmarkRequest {
     pub minimize: bool,
     pub concurrency: u32,
     pub retries: u32,
+    pub rerun: bool,
     pub artifact_dir: PathBuf,
     /// Overrides the host's default `tools/bench/run.ts`.
     pub runner_path: Option<PathBuf>,
@@ -312,6 +314,7 @@ pub fn benchmark_run_start(
         minimize: request.minimize.unwrap_or(true),
         concurrency,
         retries,
+        rerun: false,
         artifact_dir: artifact_dir.clone(),
         runner_path: settings.runner_path.as_deref().map(PathBuf::from),
         dsh_exe,
@@ -405,6 +408,110 @@ pub fn benchmark_run_cancel(host: &impl Host, request: BenchmarkRunCancelReq) ->
     host.db()
         .mark_benchmark_cancelled(&run.id, "cancel requested by user")?;
     host.cancel_benchmark(&run.id)?;
+    Ok(())
+}
+
+fn validate_task_id_segment(task_id: &str) -> Result<()> {
+    if task_id.is_empty()
+        || task_id == "."
+        || task_id == ".."
+        || task_id.contains('/')
+        || task_id.contains('\\')
+        || task_id.contains(':')
+    {
+        return Err(Error::Validation(format!("无效的任务 ID：{task_id}")));
+    }
+    Ok(())
+}
+
+/// Request cancellation of a single running task without stopping sibling workers.
+pub fn benchmark_task_cancel(host: &impl Host, request: BenchmarkTaskCancelReq) -> Result<()> {
+    validate_task_id_segment(&request.task_id)?;
+    let Some(run) = host.db().get_benchmark_run(&request.run_id)? else {
+        return Err(Error::Validation(format!(
+            "benchmark run not found: {}",
+            request.run_id
+        )));
+    };
+    if run.status != "running" {
+        return Ok(());
+    }
+    let cancel_dir = PathBuf::from(&run.artifact_dir).join("cancel-tasks");
+    std::fs::create_dir_all(&cancel_dir)
+        .map_err(|error| Error::Runner(format!("create cancel dir: {error}")))?;
+    std::fs::write(cancel_dir.join(format!("{}.stop", request.task_id)), b"")
+        .map_err(|error| Error::Runner(format!("write cancel sentinel: {error}")))?;
+    Ok(())
+}
+
+/// Rerun a single failed or cancelled task in-place inside its existing run session.
+pub fn benchmark_task_rerun(host: &impl Host, request: BenchmarkTaskRerunReq) -> Result<()> {
+    validate_task_id_segment(&request.task_id)?;
+    let Some(run) = host.db().get_benchmark_run(&request.run_id)? else {
+        return Err(Error::Validation(format!(
+            "benchmark run not found: {}",
+            request.run_id
+        )));
+    };
+    if run.status == "running" {
+        return Err(Error::Validation(
+            "当前运行仍在进行中，请先停止后再重跑".to_string(),
+        ));
+    }
+
+    let app_settings = host.db().get_settings()?;
+    let settings = host.db().get_benchmark_settings()?;
+    let source_home = run
+        .source_home
+        .clone()
+        .or_else(|| settings.source_home.clone());
+    let source_home_path = resolve_source_home(source_home.as_deref());
+    let source_home_record = source_home_path.to_string_lossy().into_owned();
+    let launch_preset = match run.preset.as_deref() {
+        Some(name) => {
+            let presets = host.db().list_test_presets()?;
+            if let Some(found) = presets.iter().find(|preset| preset.name == name) {
+                match found.agent_mode.as_str() {
+                    "ops-ptc" => Some("OPS (PTC)".to_string()),
+                    "ptc" => Some("PTC 模式".to_string()),
+                    _ => None,
+                }
+            } else {
+                Some(name.to_string())
+            }
+        }
+        None => None,
+    };
+    let dsh_exe = settings
+        .dsh_exe
+        .as_deref()
+        .map(PathBuf::from)
+        .or_else(|| detect_desktop_exe_path(app_settings.dsh_install_dir.as_deref()));
+
+    let launch = BenchmarkRequest {
+        task_ids: vec![request.task_id.clone()],
+        preset: launch_preset,
+        source_home: Some(source_home_record),
+        timeout_ms: settings.default_timeout_ms,
+        minimize: true,
+        concurrency: 1,
+        retries: 0,
+        rerun: true,
+        artifact_dir: PathBuf::from(&run.artifact_dir),
+        runner_path: settings.runner_path.as_deref().map(PathBuf::from),
+        dsh_exe,
+    };
+
+    host.check_benchmark(&launch, &source_home_path)?;
+    host.db()
+        .reopen_benchmark_run_for_task(&request.run_id, &request.task_id)?;
+
+    if let Err(error) = host.start_benchmark(&request.run_id, &launch) {
+        let _ = host
+            .db()
+            .fail_benchmark_run(&request.run_id, &error.to_string());
+        return Err(error);
+    }
     Ok(())
 }
 

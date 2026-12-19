@@ -252,6 +252,7 @@ async function main(argv: readonly string[]): Promise<number> {
       "no-minimize": { type: "boolean", default: false },
       json: { type: "boolean", default: false },
       "no-stop": { type: "boolean", default: false },
+      rerun: { type: "boolean", default: false },
       "keep-credentials": { type: "boolean", default: false },
       help: { type: "boolean", default: false },
     },
@@ -275,6 +276,7 @@ async function main(argv: readonly string[]): Promise<number> {
   --focus                Bring the launched window to the foreground (off by default)
   --no-minimize          Keep the launched window restored instead of minimizing it
   --no-stop              Leave the desktop running (and the profile node_modules link) for inspection
+  --rerun                Rerun selected tasks in-place inside an existing sweep directory
   --keep-credentials     Keep the copied .credentials.yaml in the run home
   --json                 Print the sweep summary as JSON
 
@@ -292,7 +294,7 @@ task verdict is strict, and the summary reports the pass@N fraction.
     .replace(/[^A-Za-z0-9._-]/g, "-");
   const rootDir = path.resolve(values.root ?? path.join(repoRoot, "target", "bench-desktop"));
   const sweepDir = path.join(rootDir, name);
-  if (fs.existsSync(sweepDir)) {
+  if (fs.existsSync(sweepDir) && !values.rerun) {
     const entries = fs.readdirSync(sweepDir);
     const hasUnexpected = entries.some((entry) => entry !== "runner.log");
     if (hasUnexpected) {
@@ -318,7 +320,25 @@ task verdict is strict, and the summary reports the pass@N fraction.
 
   fs.mkdirSync(sweepDir, { recursive: true });
   fs.mkdirSync(path.dirname(eventsPath), { recursive: true });
-  fs.writeFileSync(eventsPath, "");
+  if (!values.rerun) {
+    fs.writeFileSync(eventsPath, "");
+  } else if (!fs.existsSync(eventsPath)) {
+    fs.writeFileSync(eventsPath, "");
+  }
+  const cancelTasksDir = path.join(sweepDir, "cancel-tasks");
+  fs.rmSync(cancelTasksDir, { recursive: true, force: true });
+
+  if (values.rerun) {
+    // Clean only runner scratch and the targeted tasks so sibling task artifacts remain intact.
+    for (const stale of ["home", "userdata", "summary.json"]) {
+      fs.rmSync(path.join(sweepDir, stale), { recursive: true, force: true });
+    }
+    fs.rmSync(path.join(sweepDir, "spike", "desktop"), { recursive: true, force: true });
+    for (const task of tasks) {
+      fs.rmSync(path.join(sweepDir, "workspaces", task.id), { recursive: true, force: true });
+      fs.rmSync(path.join(sweepDir, "tasks", task.id), { recursive: true, force: true });
+    }
+  }
 
   let cancelled = false;
   let cancelReason: string | null = null;
@@ -453,9 +473,35 @@ task verdict is strict, and the summary reports the pass@N fraction.
       }
       const attemptDir = path.join(sweepDir, "tasks", entry.task.id, "attempts", String(attempt));
       fs.mkdirSync(attemptDir, { recursive: true });
+
+      // Per-task abort controller so stopping one task doesn't cancel sibling workers.
+      const taskAbort = new AbortController();
+      const stopFile = path.join(cancelTasksDir, `${entry.task.id}.stop`);
+      const onRunAbort = (): void => {
+        if (!taskAbort.signal.aborted) taskAbort.abort();
+      };
+      if (abort.signal.aborted) {
+        taskAbort.abort();
+      } else {
+        abort.signal.addEventListener("abort", onRunAbort, { once: true });
+      }
+      const checkTaskStop = (): boolean => {
+        if (taskAbort.signal.aborted) return true;
+        if (fs.existsSync(stopFile)) {
+          fs.rmSync(stopFile, { force: true });
+          emit("task_cancel_requested", { taskId: entry.task.id, attempt });
+          taskAbort.abort();
+          return true;
+        }
+        return false;
+      };
+
       try {
+        checkTaskStop();
+        if (taskAbort.signal.aborted) throw new Error("cancelled");
         await openWorkspaceSession(desktop, entry.workspace.title);
-        if (abort.signal.aborted) throw new Error("cancelled");
+        checkTaskStop();
+        if (taskAbort.signal.aborted) throw new Error("cancelled");
         const seatBefore = await readSeat(desktop);
         if (values.preset) await selectPreset(desktop, values.preset);
         const sessionFile = await waitForSession(worker.isolated.home, entry.workspace.path, taskStartedAt - 5_000, 30_000);
@@ -465,6 +511,8 @@ task verdict is strict, and the summary reports the pass@N fraction.
           sessionId: path.basename(path.dirname(sessionFile.path)),
           cwd: path.basename(path.dirname(path.dirname(sessionFile.path))),
         });
+        checkTaskStop();
+        if (taskAbort.signal.aborted) throw new Error("cancelled");
         const permissionPrompts: PermissionPromptRecord[] = [];
         await sendPrompt(desktop, entry.task.prompt);
         emit("prompt_sent", { taskId: entry.task.id, attempt });
@@ -473,10 +521,11 @@ task verdict is strict, and the summary reports the pass@N fraction.
           sessionFile.path,
           timeoutMs,
           async () => {
+            if (checkTaskStop()) return;
             const prompt = await autoApprove(desktop);
             if (prompt) permissionPrompts.push(prompt);
           },
-          abort.signal,
+          taskAbort.signal,
         );
         if (completion.aborted) {
           await clickStop(desktop);
@@ -503,7 +552,9 @@ task verdict is strict, and the summary reports the pass@N fraction.
         const ok = completion.completed && verify.passed && workspaceCwdMatches && !cancelledTask &&
           (metrics.turnReason === null || metrics.turnReason === "completed");
         const taskError = cancelledTask
-          ? `cancelled${cancelReason === null ? "" : ` by ${cancelReason}`}`
+          ? abort.signal.aborted
+            ? `cancelled${cancelReason === null ? "" : ` by ${cancelReason}`}`
+            : "cancelled by user"
           : cwdError;
         const result: AttemptResult = {
           attempt,
@@ -533,11 +584,15 @@ task verdict is strict, and the summary reports the pass@N fraction.
         emit("verify", { taskId: entry.task.id, attempt, passed: verify.passed });
         return result;
       } catch (error) {
-        const result = errorAttempt(attempt, startedAtIso, Date.now() - taskStartedAt,
-          error instanceof Error ? error.message : String(error));
-        fs.writeFileSync(path.join(attemptDir, "result.json"), JSON.stringify(result, null, 2));
-        emit("attempt_error", { taskId: entry.task.id, attempt, error: result.error });
-        return result;
+        const message = error instanceof Error ? error.message : String(error);
+        const isCancelled = message === "cancelled" || taskAbort.signal.aborted;
+        const result = errorAttempt(attempt, startedAtIso, Date.now() - taskStartedAt, message);
+        const finalResult = isCancelled ? { ...result, cancelled: true, ok: false } : result;
+        fs.writeFileSync(path.join(attemptDir, "result.json"), JSON.stringify(finalResult, null, 2));
+        emit("attempt_error", { taskId: entry.task.id, attempt, error: finalResult.error });
+        return finalResult;
+      } finally {
+        abort.signal.removeEventListener("abort", onRunAbort);
       }
     }
 
