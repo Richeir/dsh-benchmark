@@ -75,6 +75,7 @@ export function BenchmarksPage({ platform, active = true, onRunStarted }: Benchm
   const defaultPresetRef = useRef<string | null>(null);
 
   const [timeoutSeconds, setTimeoutSeconds] = useState("");
+  const [concurrency, setConcurrency] = useState(1);
   const [sourceHome, setSourceHome] = useState("");
   const [minimize, setMinimize] = useState(true);
   const [confirmingCost, setConfirmingCost] = useState(false);
@@ -219,6 +220,7 @@ export function BenchmarksPage({ platform, active = true, onRunStarted }: Benchm
         sourceHome: sourceHome.trim() === "" ? null : sourceHome.trim(),
         timeoutMs: timeoutNumber === null ? null : Math.round(timeoutNumber * 1000),
         minimize,
+        concurrency: Math.max(1, Math.min(10, Math.round(concurrency))),
       });
       onRunStarted?.(response.runId);
     } catch (error) {
@@ -450,6 +452,44 @@ export function BenchmarksPage({ platform, active = true, onRunStarted }: Benchm
                   onChange={(event) => setTimeoutSeconds(event.target.value)}
                 />
               </label>
+            </div>
+
+            <div className="bench-field">
+              <span className="bench-label">并行任务数（1～10）</span>
+              <div className="bench-concurrency-row">
+                <div className="bench-concurrency-pills" role="group" aria-label="快捷并发数">
+                  {[1, 2, 3, 6].map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={
+                        concurrency === value
+                          ? "bench-concurrency-pill is-active"
+                          : "bench-concurrency-pill"
+                      }
+                      onClick={() => setConcurrency(value)}
+                    >
+                      {value}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  step={1}
+                  className="bench-concurrency-input"
+                  aria-label="自定义并行任务数"
+                  value={concurrency}
+                  onChange={(event) => {
+                    const next = Number(event.target.value);
+                    if (Number.isFinite(next)) {
+                      setConcurrency(Math.max(1, Math.min(10, Math.round(next))));
+                    }
+                  }}
+                />
+                <span className="dim-text">同时运行多个隔离实例，可缩短总耗时（请留意模型 QPS 限制）</span>
+              </div>
             </div>
 
             <div className="bench-field">

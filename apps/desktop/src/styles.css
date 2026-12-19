@@ -2147,7 +2147,7 @@ button {
 }
 
 .bench-task-id {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text);
@@ -3136,8 +3136,14 @@ button {
 }
 
 .report-table .mono {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
+}
+
+.report-task-id {
+  font-family: var(--font-sans);
+  font-weight: 500;
+  color: var(--text);
 }
 
 .report-total-row td {
@@ -3422,8 +3428,9 @@ button {
 
 .report-cand-chip-meta {
   color: var(--dim);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: var(--fs-xxs);
+  font-variant-numeric: tabular-nums;
 }
 
 .report-cand-remove {
@@ -3629,10 +3636,64 @@ button {
 .run-picker-item-tasks {
   overflow: hidden;
   color: var(--dim);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: var(--fs-xxs);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.bench-summary-preset {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.bench-concurrency-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.bench-concurrency-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.bench-concurrency-pill {
+  min-width: 34px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--input-bg);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.bench-concurrency-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.bench-concurrency-pill.is-active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent-bright);
+  font-weight: 600;
+}
+
+.bench-concurrency-input {
+  width: 72px !important;
+  height: 32px;
+  padding: 4px 8px !important;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 960px) {

@@ -66,6 +66,7 @@ pub struct BenchmarkRequest {
     pub source_home: Option<String>,
     pub timeout_ms: Option<u32>,
     pub minimize: bool,
+    pub concurrency: u32,
     pub artifact_dir: PathBuf,
     /// Overrides the host's default `tools/bench/run.ts`.
     pub runner_path: Option<PathBuf>,
@@ -276,6 +277,12 @@ pub fn benchmark_run_start(
         None => (None, None),
     };
     let timeout_ms = request.timeout_ms.or(settings.default_timeout_ms);
+    let concurrency = request.concurrency.unwrap_or(1);
+    if !(1..=10).contains(&concurrency) {
+        return Err(Error::Validation(
+            "并行任务数必须在 1 到 10 之间".to_string(),
+        ));
+    }
     let artifact_root = settings
         .artifact_root
         .as_deref()
@@ -296,6 +303,7 @@ pub fn benchmark_run_start(
         source_home: Some(source_home_record.clone()),
         timeout_ms,
         minimize: request.minimize.unwrap_or(true),
+        concurrency,
         artifact_dir: artifact_dir.clone(),
         runner_path: settings.runner_path.as_deref().map(PathBuf::from),
         dsh_exe,

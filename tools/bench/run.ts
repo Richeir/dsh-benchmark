@@ -243,6 +243,7 @@ async function main(argv: readonly string[]): Promise<number> {
       port: { type: "string" },
       preset: { type: "string" },
       timeout: { type: "string" },
+      concurrency: { type: "string" },
       "source-home": { type: "string" },
       exe: { type: "string" },
       focus: { type: "boolean", default: false },
@@ -266,6 +267,7 @@ async function main(argv: readonly string[]): Promise<number> {
   --port <n>             CDP port (default: 9240)
   --preset <label>       Select an agent preset before each task (e.g. "OPS (PTC)")
   --timeout <sec>        Per-task deadline override
+  --concurrency <n>      Parallel desktop workers (1-10, default: 1)
   --source-home <dir>    DSH_HOME carrying the desktop model credentials (default: $DSH_HOME or ~/.dsh)
   --exe <path>           Desktop executable override
   --focus                Bring the launched window to the foreground (off by default)
@@ -303,6 +305,10 @@ task verdict is strict, and the summary reports the pass@N fraction.
   if (timeoutOverride !== null && (!Number.isFinite(timeoutOverride) || timeoutOverride <= 0)) {
     throw new Error(`invalid --timeout: ${values.timeout}`);
   }
+  const concurrency = values.concurrency === undefined ? 1 : Number(values.concurrency);
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 10) {
+    throw new Error(`invalid --concurrency: ${values.concurrency} (expected integer 1-10)`);
+  }
 
   fs.mkdirSync(sweepDir, { recursive: true });
   fs.mkdirSync(path.dirname(eventsPath), { recursive: true });
@@ -338,63 +344,102 @@ task verdict is strict, and the summary reports the pass@N fraction.
     };
   });
 
-  const isolated = createIsolatedHome({
-    sweepDir,
-    sourceHome,
-    workspaces: prepared.map((entry) => entry.workspace),
-  });
-  const userData = path.join(sweepDir, "userdata");
-  const runName = "desktop";
+  const workerCount = Math.max(1, Math.min(concurrency, prepared.length));
+
+  interface WorkerState {
+    readonly index: number;
+    readonly runName: string;
+    readonly port: number;
+    readonly homeDir: string;
+    readonly userData: string;
+    readonly spikeMeta: string;
+    readonly isolated: ReturnType<typeof createIsolatedHome>;
+    ui: DesktopUi | null;
+    launched: boolean;
+    stopped: boolean;
+  }
+
+  const workers: WorkerState[] = [];
+  for (let idx = 0; idx < workerCount; idx += 1) {
+    const runName = idx === 0 ? "desktop" : `desktop-w${idx}`;
+    const homeDir = idx === 0 ? path.join(sweepDir, "home") : path.join(sweepDir, `home-w${idx}`);
+    const userData = idx === 0 ? path.join(sweepDir, "userdata") : path.join(sweepDir, `userdata-w${idx}`);
+    const isolated = createIsolatedHome({
+      sweepDir,
+      sourceHome,
+      workspaces: prepared.map((entry) => entry.workspace),
+      homeDir,
+    });
+    workers.push({
+      index: idx,
+      runName,
+      port: port + idx,
+      homeDir,
+      userData,
+      spikeMeta: path.join(sweepDir, "spike", runName, "meta.json"),
+      isolated,
+      ui: null,
+      launched: false,
+      stopped: true,
+    });
+  }
+
+  const primary = workers[0];
   const startedAt = new Date().toISOString();
   const controlPath = path.join(sweepDir, "control.json");
-  const spikeMeta = path.join(sweepDir, "spike", runName, "meta.json");
   const writeControl = (extra: Record<string, unknown> = {}): void => {
     writeControlFile(controlPath, {
       runId: name,
-      runHome: isolated.home,
-      userData,
-      cdpPort: port,
+      runHome: primary.isolated.home,
+      userData: primary.userData,
+      cdpPort: primary.port,
       eventsPath,
-      spikeMeta,
+      spikeMeta: primary.spikeMeta,
+      concurrency: workerCount,
       ...extra,
     });
   };
   writeControl();
-  emit("run_start", { taskIds: prepared.map((entry) => entry.task.id) });
+  emit("run_start", { taskIds: prepared.map((entry) => entry.task.id), concurrency: workerCount });
 
-  let ui: DesktopUi | null = null;
-  let launched = false;
-  let desktopStopped = true;
   const results: TaskRunResult[] = [];
   let summaryError: string | undefined;
 
   try {
-    ui = await launchDesktop({
-      repoRoot,
-      sweepDir,
-      runName,
-      port,
-      home: isolated.home,
-      userData,
-      exe: values.exe,
-      focus: values.focus,
-      minimize: values["no-minimize"] ? false : values.minimize,
-    });
-    launched = true;
-    writeControl({ dshPid: readDshPid(spikeMeta) });
-    await ui.wait(
-      `(() => [...document.querySelectorAll("button,[role=button]")].some((element) => /在[“"]bench-|new session in/i.test(element.getAttribute("aria-label") || "")))()`,
-      90_000,
-      "workspace sidebar",
-    );
+    // Launch isolated desktop workers sequentially so startup/CDP never race.
+    for (const worker of workers) {
+      if (abort.signal.aborted) break;
+      const launchedUi = await launchDesktop({
+        repoRoot,
+        sweepDir,
+        runName: worker.runName,
+        port: worker.port,
+        home: worker.isolated.home,
+        userData: worker.userData,
+        exe: values.exe,
+        focus: values.focus,
+        minimize: values["no-minimize"] ? false : values.minimize,
+      });
+      worker.ui = launchedUi;
+      worker.launched = true;
+      worker.stopped = false;
+      if (worker.index === 0) {
+        writeControl({ dshPid: readDshPid(worker.spikeMeta) });
+      }
+      await launchedUi.wait(
+        `(() => [...document.querySelectorAll("button,[role=button]")].some((element) => /在[“"]bench-|new session in/i.test(element.getAttribute("aria-label") || "")))()`,
+        90_000,
+        `workspace sidebar (worker ${worker.index + 1})`,
+      );
+    }
 
-    const desktop: DesktopUi = ui;
-
-    /** One attempt of one task: a fresh session, prompt, turn wait, and verify. */
-    async function runAttempt(entry: PreparedTask, attempt: number): Promise<AttemptResult> {
+    /** One attempt of one task on a dedicated worker desktop. */
+    async function runAttempt(worker: WorkerState, entry: PreparedTask, attempt: number): Promise<AttemptResult> {
+      const desktop = worker.ui;
+      if (!desktop) throw new Error(`worker ${worker.index + 1} desktop unavailable`);
       const taskStartedAt = Date.now();
       const startedAtIso = new Date(taskStartedAt).toISOString();
-      emit("attempt_start", { taskId: entry.task.id, attempt });
+      emit("attempt_start", { taskId: entry.task.id, attempt, worker: worker.index + 1 });
       if (attempt > 1) {
         // A repeat attempt starts from a fresh fixture state.
         fs.rmSync(entry.workspace.path, { recursive: true, force: true });
@@ -407,7 +452,7 @@ task verdict is strict, and the summary reports the pass@N fraction.
         if (abort.signal.aborted) throw new Error("cancelled");
         const seatBefore = await readSeat(desktop);
         if (values.preset) await selectPreset(desktop, values.preset);
-        const sessionFile = await waitForSession(isolated.home, entry.workspace.path, taskStartedAt - 5_000, 30_000);
+        const sessionFile = await waitForSession(worker.isolated.home, entry.workspace.path, taskStartedAt - 5_000, 30_000);
         emit("session_created", {
           taskId: entry.task.id,
           attempt,
@@ -490,60 +535,74 @@ task verdict is strict, and the summary reports the pass@N fraction.
       }
     }
 
-    for (const entry of prepared) {
-      if (abort.signal.aborted) break;
-      emit("task_start", {
-        taskId: entry.task.id,
-        workspace: entry.workspace.path,
-        repeat: entry.task.repeat,
-      });
-      const attempts: AttemptResult[] = [];
-      const taskResultDir = path.join(sweepDir, "tasks", entry.task.id);
-      for (let attempt = 1; attempt <= entry.task.repeat; attempt += 1) {
-        if (abort.signal.aborted) break;
-        const result = await runAttempt(entry, attempt);
-        attempts.push(result);
-        emit("attempt_end", {
+    const resultsByIndex: Array<TaskRunResult | undefined> = new Array(prepared.length);
+    let nextTaskIndex = 0;
+
+    async function runWorkerLoop(worker: WorkerState): Promise<void> {
+      while (!abort.signal.aborted) {
+        const index = nextTaskIndex;
+        if (index >= prepared.length) break;
+        nextTaskIndex += 1;
+        const entry = prepared[index];
+        emit("task_start", {
           taskId: entry.task.id,
-          attempt,
-          ok: result.ok,
-          cancelled: result.cancelled,
-          tokens: result.session.totalTokens,
+          workspace: entry.workspace.path,
+          repeat: entry.task.repeat,
+          worker: worker.index + 1,
         });
-        printAttempt(result, entry.task.id);
-        if (result.cancelled) break;
+        const attempts: AttemptResult[] = [];
+        const taskResultDir = path.join(sweepDir, "tasks", entry.task.id);
+        for (let attempt = 1; attempt <= entry.task.repeat; attempt += 1) {
+          if (abort.signal.aborted) break;
+          const result = await runAttempt(worker, entry, attempt);
+          attempts.push(result);
+          emit("attempt_end", {
+            taskId: entry.task.id,
+            attempt,
+            ok: result.ok,
+            cancelled: result.cancelled,
+            tokens: result.session.totalTokens,
+          });
+          printAttempt(result, entry.task.id);
+          if (result.cancelled) break;
+        }
+        const aggregated = aggregateTask(entry, attempts, taskResultDir);
+        writeAggregateTranscript(aggregated, taskResultDir);
+        fs.writeFileSync(path.join(taskResultDir, "result.json"), JSON.stringify(aggregated, null, 2));
+        resultsByIndex[index] = aggregated;
+        emit("task_end", {
+          taskId: entry.task.id,
+          ok: aggregated.ok,
+          cancelled: aggregated.cancelled,
+          passed: aggregated.passedCount,
+          attempts: attempts.length,
+          tokens: aggregated.session.totalTokens,
+        });
+        printTask(aggregated);
       }
-      const aggregated = aggregateTask(entry, attempts, taskResultDir);
-      writeAggregateTranscript(aggregated, taskResultDir);
-      fs.writeFileSync(path.join(taskResultDir, "result.json"), JSON.stringify(aggregated, null, 2));
-      results.push(aggregated);
-      emit("task_end", {
-        taskId: entry.task.id,
-        ok: aggregated.ok,
-        cancelled: aggregated.cancelled,
-        passed: aggregated.passedCount,
-        attempts: attempts.length,
-        tokens: aggregated.session.totalTokens,
-      });
-      printTask(aggregated);
-      if (abort.signal.aborted) break;
+    }
+
+    await Promise.all(workers.filter((w) => w.ui !== null).map((worker) => runWorkerLoop(worker)));
+    for (const item of resultsByIndex) {
+      if (item !== undefined) results.push(item);
     }
   } catch (error) {
     summaryError = error instanceof Error ? error.message : String(error);
     emit("error", { message: summaryError });
   } finally {
-    ui?.close();
-    const desktopMeta = path.join(sweepDir, "spike", runName, "meta.json");
-    if (!values["no-stop"] && (launched || fs.existsSync(desktopMeta))) {
-      const stopped = stopDesktop({ repoRoot, sweepDir, runName });
-      desktopStopped = stopped.clean;
-      if (!stopped.clean) console.error(`desktop stop was not clean:\n${stopped.output}`);
-    }
-    if (!values["keep-credentials"]) removeSecrets(isolated.home);
-    if (!values["no-stop"] && desktopStopped) {
-      removeProfileModules(isolated.home);
-      removeRunScratch(isolated.home);
-      fs.rmSync(userData, { recursive: true, force: true });
+    for (const worker of workers) {
+      worker.ui?.close();
+      if (!values["no-stop"] && (worker.launched || fs.existsSync(worker.spikeMeta))) {
+        const stopped = stopDesktop({ repoRoot, sweepDir, runName: worker.runName });
+        worker.stopped = stopped.clean;
+        if (!stopped.clean) console.error(`desktop stop (${worker.runName}) was not clean:\n${stopped.output}`);
+      }
+      if (!values["keep-credentials"]) removeSecrets(worker.isolated.home);
+      if (!values["no-stop"] && worker.stopped) {
+        removeProfileModules(worker.isolated.home);
+        removeRunScratch(worker.isolated.home);
+        fs.rmSync(worker.userData, { recursive: true, force: true });
+      }
     }
   }
 
@@ -557,19 +616,19 @@ task verdict is strict, and the summary reports the pass@N fraction.
     startedAt,
     finishedAt: new Date().toISOString(),
     sourceHome,
-    runHome: isolated.home,
+    runHome: primary.isolated.home,
     artifacts: sweepDir,
-    app: ui === null
+    app: primary.ui === null
       ? {
           appVersion: null,
           dshBuildCommit: null,
           updateChannel: null,
           electronBrowser: null,
           userAgent: null,
-          profilePatchSha256: hashShort(isolated.profilePatchPath),
-          profileCordisSha256: hashShort(isolated.profileCordisPath),
+          profilePatchSha256: hashShort(primary.isolated.profilePatchPath),
+          profileCordisSha256: hashShort(primary.isolated.profileCordisPath),
         }
-      : readAppIdentity(isolated.home, ui.version),
+      : readAppIdentity(primary.isolated.home, primary.ui.version),
     tasks: results,
     passed: results.length - failed,
     failed,

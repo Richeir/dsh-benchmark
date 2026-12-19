@@ -107,6 +107,10 @@ fn launch_arguments(run_id: &str, request: &BenchmarkRequest, root: &Path) -> Ve
     if !request.minimize {
         args.push("--no-minimize".to_string());
     }
+    if request.concurrency > 1 {
+        args.push("--concurrency".to_string());
+        args.push(request.concurrency.to_string());
+    }
     if let Some(exe) = &request.dsh_exe {
         args.push("--exe".to_string());
         args.push(exe.to_string_lossy().into_owned());

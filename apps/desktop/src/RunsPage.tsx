@@ -10,7 +10,12 @@ import type {
   BenchmarkTask,
   TestPreset,
 } from "@app/shared";
-import { collectBaselineNames, isBaselineRun, runPresetDisplayName } from "./presetHelpers";
+import {
+  collectBaselineNames,
+  isBaselineRun,
+  runPluginTags,
+  runPresetDisplayName,
+} from "./presetHelpers";
 
 interface RunsPageProps {
   platform: Platform;
@@ -546,11 +551,21 @@ export function RunsPage({ platform, active = true, focusRunId }: RunsPageProps)
                     ) : null}
                     <span className={`bench-status is-${run.status}`}>{statusLabel(run.status)}</span>
                     <span className="bench-run-main">
-                      {isBaselineRun(run, baselineNames) ? (
-                        <span className="bench-run-badge-row">
-                          <span className="baseline-tag">基准测试</span>
-                        </span>
-                      ) : null}
+                      {(() => {
+                        const baseline = isBaselineRun(run, baselineNames);
+                        const plugins = runPluginTags(run, presets);
+                        if (!baseline && plugins.length === 0) return null;
+                        return (
+                          <span className="bench-run-badge-row">
+                            {baseline ? <span className="baseline-tag">基准测试</span> : null}
+                            {plugins.map((plugin) => (
+                              <span key={plugin} className="plugin-tag">
+                                {plugin}
+                              </span>
+                            ))}
+                          </span>
+                        );
+                      })()}
                       <span className="bench-run-tasks">{run.taskIds.join(" · ") || "—"}</span>
                       <span className="bench-run-meta">
                         {run.model ?? "模型未知"} · {runPresetDisplayName(run)} · {run.passed}/{run.totalTasks} · {formatDuration(run.elapsedMs)}
@@ -618,7 +633,20 @@ export function RunsPage({ platform, active = true, focusRunId }: RunsPageProps)
               <div className="bench-summary">
                 <div><span>状态</span><strong>{statusLabel(selected.status)}</strong></div>
                 <div><span>模型</span><strong>{selected.model ?? "—"}</strong></div>
-                <div><span>预设</span><strong>{runPresetDisplayName(selected)}{isBaselineRun(selected, baselineNames) ? " " : ""}{isBaselineRun(selected, baselineNames) ? <span className="baseline-tag">基准测试</span> : null}</strong></div>
+                <div>
+                  <span>预设</span>
+                  <strong className="bench-summary-preset">
+                    <span>{runPresetDisplayName(selected)}</span>
+                    {isBaselineRun(selected, baselineNames) ? (
+                      <span className="baseline-tag">基准测试</span>
+                    ) : null}
+                    {runPluginTags(selected, presets).map((plugin) => (
+                      <span key={plugin} className="plugin-tag">
+                        {plugin}
+                      </span>
+                    ))}
+                  </strong>
+                </div>
                 <div><span>通过</span><strong>{selected.passed}/{selected.totalTasks}</strong></div>
                 <div><span>耗时</span><strong>{formatDuration(selected.elapsedMs)}</strong></div>
                 <div><span>DSH</span><strong>{selected.appVersion ?? "—"}</strong></div>

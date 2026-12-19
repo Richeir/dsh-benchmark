@@ -37,9 +37,10 @@ export function createIsolatedHome(options: {
   readonly sweepDir: string;
   readonly sourceHome: string;
   readonly workspaces: readonly WorkspaceSeed[];
+  readonly homeDir?: string;
 }): IsolatedHome {
   const { sweepDir, sourceHome, workspaces } = options;
-  const home = path.join(sweepDir, "home");
+  const home = options.homeDir ?? path.join(sweepDir, "home");
   fs.mkdirSync(home, { recursive: true });
 
   const credentials = path.join(sourceHome, ".credentials.yaml");

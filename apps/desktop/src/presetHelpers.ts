@@ -28,6 +28,16 @@ export function isBaselineRun(run: BenchmarkRun, baselineNames: ReadonlySet<stri
   return baselineNames.has(name);
 }
 
+/** Returns enabled plugin tags for a run based on its preset (with fallback for historical runs). */
+export function runPluginTags(run: BenchmarkRun, presets: readonly TestPreset[]): string[] {
+  const name = run.preset?.trim() ?? "";
+  if (name === "") return [];
+  const matched = presets.find((preset) => preset.name.trim() === name);
+  if (matched) return [...matched.plugins];
+  if (/dsh-ops|\bops\b/i.test(name)) return ["dsh-ops"];
+  return [];
+}
+
 /** Display name for a run's preset. */
 export function runPresetDisplayName(run: BenchmarkRun): string {
   const name = run.preset?.trim() ?? "";

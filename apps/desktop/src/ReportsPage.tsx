@@ -9,14 +9,19 @@ import type {
 } from "@app/shared";
 import {
   buildMultiPairedReport,
-  formatCreditsUsd,
+  formatCreditsCny,
   formatMultiReportMarkdown,
   reportFileName,
   type CompareChangeKind,
   type MultiPairedTaskRow,
   type PairedPassCount,
 } from "./compareRuns";
-import { collectBaselineNames, isBaselineRun, runPresetDisplayName } from "./presetHelpers";
+import {
+  collectBaselineNames,
+  isBaselineRun,
+  runPluginTags,
+  runPresetDisplayName,
+} from "./presetHelpers";
 
 interface ReportsPageProps {
   platform: Platform;
@@ -441,6 +446,11 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                       {isBaselineRun(run, baselineNames) ? (
                         <span className="baseline-tag">基准测试</span>
                       ) : null}
+                      {runPluginTags(run, presets).map((plugin) => (
+                        <span key={plugin} className="plugin-tag">
+                          {plugin}
+                        </span>
+                      ))}
                       <strong>{runPresetDisplayName(run)}</strong>
                     </div>
                     <span className="report-cand-chip-meta">
@@ -547,7 +557,7 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                 <div><span>总 Token</span><strong className="mono">{formatGrouped(report.baseTotals.tokens)}</strong></div>
                 <div><span>总耗时</span><strong className="mono">{formatSeconds(report.baseTotals.durationMs)}</strong></div>
                 <div><span>步数 / 调用</span><strong className="mono">{report.baseTotals.steps} / {report.baseTotals.toolCalls}</strong></div>
-                <div><span>估算 Credits</span><strong className="mono">{formatCreditsUsd(report.baseTotals.creditsUsd)}</strong></div>
+                <div><span>估算 Credits</span><strong className="mono">{formatCreditsCny(report.baseTotals.creditsCny)}</strong></div>
               </div>
             </article>
 
@@ -587,9 +597,9 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                   <div>
                     <span>估算 Credits（闲时）</span>
                     <strong className="mono">
-                      {formatCreditsUsd(totals.candCreditsUsd)} {renderSignedPct(totals.creditsPct)}
-                      {totals.creditsSavedUsd > 0 ? (
-                        <span className="report-mini-fix"> 省 {formatCreditsUsd(totals.creditsSavedUsd)}</span>
+                      {formatCreditsCny(totals.candCreditsCny)} {renderSignedPct(totals.creditsPct)}
+                      {totals.creditsSavedCny > 0 ? (
+                        <span className="report-mini-fix"> 省 {formatCreditsCny(totals.creditsSavedCny)}</span>
                       ) : null}
                     </strong>
                   </div>
@@ -679,7 +689,7 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                         >
                           <td>
                             <div className="compare-task-title-line">
-                              <code>{row.taskId}</code>
+                              <span className="report-task-id">{row.taskId}</span>
                               <span className={`compare-change-pill ${badge.className}`}>{badge.label}</span>
                               {cell.fixtureDiffers ? (
                                 <span className="compare-warn-pill" title="fixtureSha256 不一致">
@@ -765,7 +775,7 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                         >
                           <td>
                             <div className="compare-task-title-line">
-                              <code>{row.taskId}</code>
+                              <span className="report-task-id">{row.taskId}</span>
                               {!row.isCommon ? <span className="compare-muted-pill">非交集</span> : null}
                             </div>
                           </td>
@@ -838,7 +848,7 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
               <div>
                 <h3>Per-task bucket detail · Token 桶明细</h3>
                 <p className="check-card-subtitle">
-                  按 input / output / cache read 拆分对比，并按 DeepSeek-Flash 闲时价（未命中 $0.15/M · 缓存命中 $0.003/M · 输出 $0.60/M）估算 Credits
+                  按 input / output / cache read 拆分对比，并按 DeepSeek-Flash 闲时价（未命中 ¥1.00/M · 缓存命中 ¥0.02/M · 输出 ¥4.00/M）估算 Credits
                 </p>
               </div>
             </header>
@@ -858,7 +868,7 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                       const cell = row.candCells[0];
                       return (
                         <tr key={row.taskId}>
-                          <td><code>{row.taskId}</code></td>
+                          <td><span className="report-task-id">{row.taskId}</span></td>
                           <td className="mono">
                             {row.baseTask
                               ? `${formatGrouped(row.baseBuckets.input)} / ${formatGrouped(row.baseBuckets.output)} / ${formatGrouped(row.baseBuckets.cacheRead)}`
@@ -878,10 +888,10 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                             )}
                           </td>
                           <td className="mono">
-                            {formatCreditsUsd(row.baseCreditsUsd)} → {formatCreditsUsd(cell.creditsUsd)}{" "}
+                            {formatCreditsCny(row.baseCreditsCny)} → {formatCreditsCny(cell.creditsCny)}{" "}
                             {renderSignedPct(cell.creditsPct)}
-                            {cell.creditsSavedUsd !== null && cell.creditsSavedUsd > 0 ? (
-                              <span className="report-mini-fix"> · 省 {formatCreditsUsd(cell.creditsSavedUsd)}</span>
+                            {cell.creditsSavedCny !== null && cell.creditsSavedCny > 0 ? (
+                              <span className="report-mini-fix"> · 省 {formatCreditsCny(cell.creditsSavedCny)}</span>
                             ) : null}
                           </td>
                         </tr>
@@ -906,11 +916,11 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                       </td>
                       <td className="mono">
                         <strong>
-                          {formatCreditsUsd(report.candidateTotals[0].baseCreditsUsd)} → {formatCreditsUsd(report.candidateTotals[0].candCreditsUsd)}
+                          {formatCreditsCny(report.candidateTotals[0].baseCreditsCny)} → {formatCreditsCny(report.candidateTotals[0].candCreditsCny)}
                         </strong>{" "}
                         {renderSignedPct(report.candidateTotals[0].creditsPct)}
-                        {report.candidateTotals[0].creditsSavedUsd > 0 ? (
-                          <span className="report-mini-fix"> · 省 {formatCreditsUsd(report.candidateTotals[0].creditsSavedUsd)}</span>
+                        {report.candidateTotals[0].creditsSavedCny > 0 ? (
+                          <span className="report-mini-fix"> · 省 {formatCreditsCny(report.candidateTotals[0].creditsSavedCny)}</span>
                         ) : null}
                       </td>
                     </tr>
@@ -930,14 +940,14 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                   <tbody>
                     {report.rows.map((row) => (
                       <tr key={row.taskId}>
-                        <td><code>{row.taskId}</code></td>
+                        <td><span className="report-task-id">{row.taskId}</span></td>
                         <td className="mono">
                           {row.baseTask ? (
                             <div className="report-multi-cell">
                               <span>
                                 {formatGrouped(row.baseBuckets.input)} / {formatGrouped(row.baseBuckets.output)} / {formatGrouped(row.baseBuckets.cacheRead)}
                               </span>
-                              <span className="dim-text">Credits: {formatCreditsUsd(row.baseCreditsUsd)}</span>
+                              <span className="dim-text">Credits: {formatCreditsCny(row.baseCreditsCny)}</span>
                             </div>
                           ) : (
                             "—"
@@ -955,9 +965,9 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                                   {formatGrouped(cell.buckets.cacheRead.cand)} {renderSignedPct(cell.buckets.cacheRead.pct)}
                                 </span>
                                 <span className="dim-text">
-                                  Credits: {formatCreditsUsd(cell.creditsUsd)} {renderSignedPct(cell.creditsPct)}
-                                  {cell.creditsSavedUsd !== null && cell.creditsSavedUsd > 0 ? (
-                                    <span className="report-mini-fix"> · 省 {formatCreditsUsd(cell.creditsSavedUsd)}</span>
+                                  Credits: {formatCreditsCny(cell.creditsCny)} {renderSignedPct(cell.creditsPct)}
+                                  {cell.creditsSavedCny !== null && cell.creditsSavedCny > 0 ? (
+                                    <span className="report-mini-fix"> · 省 {formatCreditsCny(cell.creditsSavedCny)}</span>
                                   ) : null}
                                 </span>
                               </div>
@@ -975,7 +985,7 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                           <strong>
                             {formatGrouped(report.baseTotals.buckets.input)} / {formatGrouped(report.baseTotals.buckets.output)} / {formatGrouped(report.baseTotals.buckets.cacheRead)}
                           </strong>
-                          <span className="dim-text">Credits: {formatCreditsUsd(report.baseTotals.creditsUsd)}</span>
+                          <span className="dim-text">Credits: {formatCreditsCny(report.baseTotals.creditsCny)}</span>
                         </div>
                       </td>
                       {report.candidateTotals.map((totals) => (
@@ -989,9 +999,9 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                               <strong>{formatGrouped(totals.buckets.cacheRead.cand)}</strong> {renderSignedPct(totals.buckets.cacheRead.pct)}
                             </span>
                             <span className="dim-text">
-                              Credits: <strong>{formatCreditsUsd(totals.candCreditsUsd)}</strong> {renderSignedPct(totals.creditsPct)}
-                              {totals.creditsSavedUsd > 0 ? (
-                                <span className="report-mini-fix"> · 省 {formatCreditsUsd(totals.creditsSavedUsd)}</span>
+                              Credits: <strong>{formatCreditsCny(totals.candCreditsCny)}</strong> {renderSignedPct(totals.creditsPct)}
+                              {totals.creditsSavedCny > 0 ? (
+                                <span className="report-mini-fix"> · 省 {formatCreditsCny(totals.creditsSavedCny)}</span>
                               ) : null}
                             </span>
                           </div>
@@ -1008,7 +1018,7 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
             <section className="check-card bench-card compare-drilldown" aria-label="单任务下钻">
               <header className="check-card-header">
                 <div>
-                  <h3>任务下钻 · <code>{drilldownRow.taskId}</code></h3>
+                  <h3>任务下钻 · {drilldownRow.taskId}</h3>
                   <p className="check-card-subtitle">{drilldownRow.title}</p>
                 </div>
                 <div className="bench-inline-actions">
@@ -1044,7 +1054,7 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                       const baseCheck = drilldownRow.baseTask?.verify.checks.find((c) => checkKey(c) === key);
                       return (
                         <tr key={key}>
-                          <th><code>{key}</code></th>
+                          <th>{key}</th>
                           <td>
                             {baseCheck ? (
                               <span className={baseCheck.passed ? "compare-check-ok" : "compare-check-fail"}>
@@ -1199,6 +1209,11 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                           {checked ? "✓" : ""}
                         </span>
                         {isBase ? <span className="baseline-tag">基准测试</span> : null}
+                        {runPluginTags(run, presets).map((plugin) => (
+                          <span key={plugin} className="plugin-tag">
+                            {plugin}
+                          </span>
+                        ))}
                         <strong>{runPresetDisplayName(run)}</strong>
                         <span className="run-picker-item-time">{formatTimeShort(run.startedAt)}</span>
                       </div>

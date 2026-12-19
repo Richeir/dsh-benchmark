@@ -848,18 +848,18 @@ export function reportFileName(now: number = Date.now()): string {
 /* Multi-candidate paired report with linked preset labels                    */
 /* -------------------------------------------------------------------------- */
 
-/** DeepSeek-Flash off-peak pricing (USD per 1M tokens). */
-export const DEEPSEEK_FLASH_OFF_PEAK_USD_PER_M = {
-  inputMiss: 0.15,
-  inputCacheHit: 0.003,
-  output: 0.6,
+/** DeepSeek-Flash off-peak pricing (CNY / RMB per 1M tokens). */
+export const DEEPSEEK_FLASH_OFF_PEAK_CNY_PER_M = {
+  inputMiss: 1.0,
+  inputCacheHit: 0.02,
+  output: 4.0,
 } as const;
 
 /**
- * Estimates USD credits from token counts using DeepSeek-Flash off-peak rates.
+ * Estimates CNY (RMB) credits from token counts using DeepSeek-Flash off-peak rates.
  * Clamps cache hits to `inputTokens` defensively so `cacheMiss` is never negative.
  */
-export function estimateCreditsUsd(
+export function estimateCreditsCny(
   inputTokens: number,
   outputTokens: number,
   cacheReadTokens: number,
@@ -870,20 +870,20 @@ export function estimateCreditsUsd(
   const cacheHit = Math.min(safeCache, safeInput);
   const cacheMiss = safeInput - cacheHit;
   return (
-    (cacheMiss * DEEPSEEK_FLASH_OFF_PEAK_USD_PER_M.inputMiss +
-      cacheHit * DEEPSEEK_FLASH_OFF_PEAK_USD_PER_M.inputCacheHit +
-      safeOutput * DEEPSEEK_FLASH_OFF_PEAK_USD_PER_M.output) /
+    (cacheMiss * DEEPSEEK_FLASH_OFF_PEAK_CNY_PER_M.inputMiss +
+      cacheHit * DEEPSEEK_FLASH_OFF_PEAK_CNY_PER_M.inputCacheHit +
+      safeOutput * DEEPSEEK_FLASH_OFF_PEAK_CNY_PER_M.output) /
     1_000_000
   );
 }
 
-/** Formats a USD credit estimate cleanly for tables and reports. */
-export function formatCreditsUsd(usd: number | null): string {
-  if (usd === null || !Number.isFinite(usd)) return "—";
-  if (usd === 0) return "$0.0000";
-  if (Math.abs(usd) < 0.1) return `$${usd.toFixed(4)}`;
-  if (Math.abs(usd) < 1) return `$${usd.toFixed(3)}`;
-  return `$${usd.toFixed(2)}`;
+/** Formats a CNY (RMB) credit estimate cleanly for tables and reports. */
+export function formatCreditsCny(cny: number | null): string {
+  if (cny === null || !Number.isFinite(cny)) return "—";
+  if (cny === 0) return "¥0.0000";
+  if (Math.abs(cny) < 0.1) return `¥${cny.toFixed(4)}`;
+  if (Math.abs(cny) < 1) return `¥${cny.toFixed(3)}`;
+  return `¥${cny.toFixed(2)}`;
 }
 
 export interface MultiReportCandidate {
@@ -904,9 +904,9 @@ export interface MultiCandidateCell {
   durationMs: number | null;
   durationPct: number | null;
   pass: PairedPassCount | null;
-  creditsUsd: number | null;
+  creditsCny: number | null;
   creditsPct: number | null;
-  creditsSavedUsd: number | null;
+  creditsSavedCny: number | null;
   buckets: {
     input: PairedBucket;
     output: PairedBucket;
@@ -924,7 +924,7 @@ export interface MultiPairedTaskRow {
   baseToolCalls: number | null;
   baseDurationMs: number | null;
   basePass: PairedPassCount | null;
-  baseCreditsUsd: number | null;
+  baseCreditsCny: number | null;
   baseBuckets: {
     input: number | null;
     output: number | null;
@@ -952,10 +952,10 @@ export interface MultiCandidateTotals {
   runs: number;
   regressions: number;
   fixes: number;
-  baseCreditsUsd: number;
-  candCreditsUsd: number;
+  baseCreditsCny: number;
+  candCreditsCny: number;
   creditsPct: number | null;
-  creditsSavedUsd: number;
+  creditsSavedCny: number;
   buckets: {
     input: { base: number; cand: number; pct: number | null };
     output: { base: number; cand: number; pct: number | null };
@@ -979,7 +979,7 @@ export interface MultiPairedReport {
     durationMs: number;
     passes: number;
     runs: number;
-    creditsUsd: number;
+    creditsCny: number;
     buckets: {
       input: number;
       output: number;
@@ -1042,8 +1042,8 @@ export function buildMultiPairedReport(
     if (onlyCommon && !isCommon) continue;
 
     const baseTask = baseMap.get(taskId) ?? null;
-    const baseCreditsUsd = baseTask
-      ? estimateCreditsUsd(baseTask.inputTokens, baseTask.outputTokens, baseTask.cacheReadTokens)
+    const baseCreditsCny = baseTask
+      ? estimateCreditsCny(baseTask.inputTokens, baseTask.outputTokens, baseTask.cacheReadTokens)
       : null;
     const candTasks = candMaps.map((map) => map.get(taskId) ?? null);
     const title = baseTask?.title || candTasks.find((t) => t !== null)?.title || taskId;
@@ -1062,8 +1062,8 @@ export function buildMultiPairedReport(
         else changeKind = task.ok ? "fixed" : "same-fail";
       }
 
-      const creditsUsd = task
-        ? estimateCreditsUsd(task.inputTokens, task.outputTokens, task.cacheReadTokens)
+      const creditsCny = task
+        ? estimateCreditsCny(task.inputTokens, task.outputTokens, task.cacheReadTokens)
         : null;
 
       return {
@@ -1079,10 +1079,10 @@ export function buildMultiPairedReport(
         durationMs: task ? task.elapsedMs : null,
         durationPct: pctChange(baseTask?.elapsedMs ?? null, task?.elapsedMs ?? null),
         pass: taskPassCount(task),
-        creditsUsd,
-        creditsPct: pctChange(baseCreditsUsd, creditsUsd),
-        creditsSavedUsd:
-          baseCreditsUsd !== null && creditsUsd !== null ? baseCreditsUsd - creditsUsd : null,
+        creditsCny,
+        creditsPct: pctChange(baseCreditsCny, creditsCny),
+        creditsSavedCny:
+          baseCreditsCny !== null && creditsCny !== null ? baseCreditsCny - creditsCny : null,
         buckets: {
           input: makePairedBucket(baseTask?.inputTokens ?? null, task?.inputTokens ?? null),
           output: makePairedBucket(baseTask?.outputTokens ?? null, task?.outputTokens ?? null),
@@ -1101,7 +1101,7 @@ export function buildMultiPairedReport(
       baseToolCalls: baseTask ? baseTask.toolCalls : null,
       baseDurationMs: baseTask ? baseTask.elapsedMs : null,
       basePass: taskPassCount(baseTask),
-      baseCreditsUsd,
+      baseCreditsCny,
       baseBuckets: {
         input: baseTask ? baseTask.inputTokens : null,
         output: baseTask ? baseTask.outputTokens : null,
@@ -1120,7 +1120,7 @@ export function buildMultiPairedReport(
   let baseInput = 0;
   let baseOutput = 0;
   let baseCache = 0;
-  let baseCreditsUsd = 0;
+  let baseCreditsCny = 0;
 
   for (const row of rows) {
     if (row.baseTask) {
@@ -1131,7 +1131,7 @@ export function buildMultiPairedReport(
       baseInput += row.baseTask.inputTokens;
       baseOutput += row.baseTask.outputTokens;
       baseCache += row.baseTask.cacheReadTokens;
-      baseCreditsUsd += row.baseCreditsUsd ?? 0;
+      baseCreditsCny += row.baseCreditsCny ?? 0;
     }
     if (row.basePass) {
       basePasses += row.basePass.passed;
@@ -1186,8 +1186,8 @@ export function buildMultiPairedReport(
         pCandOut += cell.task.outputTokens;
         pBaseCache += row.baseTask.cacheReadTokens;
         pCandCache += cell.task.cacheReadTokens;
-        pBaseCredits += row.baseCreditsUsd ?? 0;
-        pCandCredits += cell.creditsUsd ?? 0;
+        pBaseCredits += row.baseCreditsCny ?? 0;
+        pCandCredits += cell.creditsCny ?? 0;
       }
     }
 
@@ -1210,10 +1210,10 @@ export function buildMultiPairedReport(
       runs,
       regressions,
       fixes,
-      baseCreditsUsd: pBaseCredits,
-      candCreditsUsd: pCandCredits,
+      baseCreditsCny: pBaseCredits,
+      candCreditsCny: pCandCredits,
       creditsPct: pctChange(pBaseCredits, pCandCredits),
-      creditsSavedUsd: pBaseCredits - pCandCredits,
+      creditsSavedCny: pBaseCredits - pCandCredits,
       buckets: {
         input: { base: pBaseIn, cand: pCandIn, pct: pctChange(pBaseIn, pCandIn) },
         output: { base: pBaseOut, cand: pCandOut, pct: pctChange(pBaseOut, pCandOut) },
@@ -1238,7 +1238,7 @@ export function buildMultiPairedReport(
       durationMs: baseDurationMs,
       passes: basePasses,
       runs: baseRuns,
-      creditsUsd: baseCreditsUsd,
+      creditsCny: baseCreditsCny,
       buckets: {
         input: baseInput,
         output: baseOutput,
@@ -1316,23 +1316,23 @@ export function formatMultiReportMarkdown(report: MultiPairedReport): string {
       "",
       `## Per-task bucket detail${sectionSuffix}`,
       "",
-      `| task | input: ${report.baseLabel}→${cand.label} (Δ%) | output: ${report.baseLabel}→${cand.label} (Δ%) | cache read: ${report.baseLabel}→${cand.label} (Δ%) | credits (DeepSeek-Flash 闲时) |`,
+      `| task | input: ${report.baseLabel}→${cand.label} (Δ%) | output: ${report.baseLabel}→${cand.label} (Δ%) | cache read: ${report.baseLabel}→${cand.label} (Δ%) | credits (DeepSeek-Flash 闲时 ¥) |`,
       "| --- | --- | --- | --- | --- |",
     );
 
-    const creditsCell = (baseUsd: number | null, candUsd: number | null, pct: number | null) =>
-      `${formatCreditsUsd(baseUsd)} → ${formatCreditsUsd(candUsd)}${pct !== null ? ` (${formatSignedPctHtml(pct)})` : ""}`;
+    const creditsCell = (baseCny: number | null, candCny: number | null, pct: number | null) =>
+      `${formatCreditsCny(baseCny)} → ${formatCreditsCny(candCny)}${pct !== null ? ` (${formatSignedPctHtml(pct)})` : ""}`;
 
     for (const row of report.rows) {
       const cell = row.candCells[idx];
       if (!row.baseTask && !cell.task) continue;
       lines.push(
-        `| ${row.taskId} | ${arrowCell(cell.buckets.input.base, cell.buckets.input.cand, cell.buckets.input.pct)} | ${arrowCell(cell.buckets.output.base, cell.buckets.output.cand, cell.buckets.output.pct)} | ${arrowCell(cell.buckets.cacheRead.base, cell.buckets.cacheRead.cand, cell.buckets.cacheRead.pct)} | ${creditsCell(row.baseCreditsUsd, cell.creditsUsd, cell.creditsPct)} |`,
+        `| ${row.taskId} | ${arrowCell(cell.buckets.input.base, cell.buckets.input.cand, cell.buckets.input.pct)} | ${arrowCell(cell.buckets.output.base, cell.buckets.output.cand, cell.buckets.output.pct)} | ${arrowCell(cell.buckets.cacheRead.base, cell.buckets.cacheRead.cand, cell.buckets.cacheRead.pct)} | ${creditsCell(row.baseCreditsCny, cell.creditsCny, cell.creditsPct)} |`,
       );
     }
 
     lines.push(
-      `| **TOTAL** | ${arrowCell(totals.buckets.input.base, totals.buckets.input.cand, totals.buckets.input.pct)} | ${arrowCell(totals.buckets.output.base, totals.buckets.output.cand, totals.buckets.output.pct)} | ${arrowCell(totals.buckets.cacheRead.base, totals.buckets.cacheRead.cand, totals.buckets.cacheRead.pct)} | ${creditsCell(totals.baseCreditsUsd, totals.candCreditsUsd, totals.creditsPct)} |`,
+      `| **TOTAL** | ${arrowCell(totals.buckets.input.base, totals.buckets.input.cand, totals.buckets.input.pct)} | ${arrowCell(totals.buckets.output.base, totals.buckets.output.cand, totals.buckets.output.pct)} | ${arrowCell(totals.buckets.cacheRead.base, totals.buckets.cacheRead.cand, totals.buckets.cacheRead.pct)} | ${creditsCell(totals.baseCreditsCny, totals.candCreditsCny, totals.creditsPct)} |`,
       "",
     );
   });

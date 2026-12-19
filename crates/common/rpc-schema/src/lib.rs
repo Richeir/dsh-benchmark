@@ -107,6 +107,8 @@ pub struct BenchmarkRunStartReq {
     pub timeout_ms: Option<u32>,
     #[serde(default)]
     pub minimize: Option<bool>,
+    #[serde(default)]
+    pub concurrency: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
