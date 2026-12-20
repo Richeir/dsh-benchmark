@@ -242,6 +242,8 @@ async function main(argv: readonly string[]): Promise<number> {
       transcript: { type: "string" },
       port: { type: "string" },
       preset: { type: "string" },
+      plugins: { type: "string" },
+      "no-plugins": { type: "boolean", default: false },
       timeout: { type: "string" },
       concurrency: { type: "string" },
       retries: { type: "string" },
@@ -268,6 +270,8 @@ async function main(argv: readonly string[]): Promise<number> {
   --transcript <file>    Merged per-task transcripts written here when set
   --port <n>             CDP port (default: 9240)
   --preset <label>       Select an agent preset before each task (e.g. "OPS (PTC)")
+  --plugins <ids>        Comma-separated plugins to keep enabled (strips all other non-core plugins)
+  --no-plugins           Disable all non-core plugins in the isolated profile
   --timeout <sec>        Per-task deadline override
   --concurrency <n>      Parallel desktop workers (1-3, default: 1)
   --retries <n>          Automatic retries per failed attempt (0-3, default: 0)
@@ -317,6 +321,11 @@ task verdict is strict, and the summary reports the pass@N fraction.
   if (!Number.isInteger(retries) || retries < 0 || retries > 3) {
     throw new Error(`invalid --retries: ${values.retries} (expected integer 0-3)`);
   }
+  const enabledPlugins: readonly string[] | undefined = values["no-plugins"]
+    ? []
+    : values.plugins !== undefined
+      ? values.plugins.split(",").map((id) => id.trim()).filter(Boolean)
+      : undefined;
 
   fs.mkdirSync(sweepDir, { recursive: true });
   fs.mkdirSync(path.dirname(eventsPath), { recursive: true });
@@ -395,6 +404,7 @@ task verdict is strict, and the summary reports the pass@N fraction.
       sourceHome,
       workspaces: prepared.map((entry) => entry.workspace),
       homeDir,
+      enabledPlugins,
     });
     workers.push({
       index: idx,
@@ -426,7 +436,11 @@ task verdict is strict, and the summary reports the pass@N fraction.
     });
   };
   writeControl();
-  emit("run_start", { taskIds: prepared.map((entry) => entry.task.id), concurrency: workerCount });
+  emit("run_start", {
+    taskIds: prepared.map((entry) => entry.task.id),
+    concurrency: workerCount,
+    ...(enabledPlugins === undefined ? {} : { enabledPlugins }),
+  });
 
   const results: TaskRunResult[] = [];
   let summaryError: string | undefined;

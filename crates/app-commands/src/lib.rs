@@ -64,6 +64,10 @@ impl From<Error> for app_rpc::RpcError {
 pub struct BenchmarkRequest {
     pub task_ids: Vec<String>,
     pub preset: Option<String>,
+    /// Explicit plugin allowlist for the isolated run home:
+    /// `Some([])` disables all non-core plugins, `Some(list)` keeps only those,
+    /// `None` preserves the source profile's plugins verbatim.
+    pub plugins: Option<Vec<String>>,
     pub source_home: Option<String>,
     pub timeout_ms: Option<u32>,
     pub minimize: bool,
@@ -263,22 +267,9 @@ pub fn benchmark_run_start(
     let settings = host.db().get_benchmark_settings()?;
     let source_home = trim_optional(request.source_home).or_else(|| settings.source_home.clone());
     let requested_preset = trim_optional(request.preset).or_else(|| settings.default_preset.clone());
-    let (launch_preset, run_preset_record) = match requested_preset.as_deref() {
-        Some(name) => {
-            let presets = host.db().list_test_presets()?;
-            if let Some(found) = presets.iter().find(|preset| preset.name == name) {
-                let seat = match found.agent_mode.as_str() {
-                    "ops-ptc" => Some("OPS (PTC)".to_string()),
-                    "ptc" => Some("PTC 模式".to_string()),
-                    _ => None,
-                };
-                (seat, Some(found.name.clone()))
-            } else {
-                (requested_preset.clone(), requested_preset.clone())
-            }
-        }
-        None => (None, None),
-    };
+    let presets = host.db().list_test_presets()?;
+    let (launch_preset, run_preset_record, launch_plugins) =
+        resolve_launch_preset(&presets, requested_preset.as_deref());
     let timeout_ms = request.timeout_ms.or(settings.default_timeout_ms);
     let concurrency = request.concurrency.unwrap_or(1);
     if !(1..=3).contains(&concurrency) {
@@ -309,6 +300,7 @@ pub fn benchmark_run_start(
     let launch = BenchmarkRequest {
         task_ids: tasks.clone(),
         preset: launch_preset,
+        plugins: launch_plugins,
         source_home: Some(source_home_record.clone()),
         timeout_ms,
         minimize: request.minimize.unwrap_or(true),
@@ -337,6 +329,27 @@ pub fn benchmark_run_start(
         return Err(error);
     }
     Ok(BenchmarkRunStartRes { run_id })
+}
+
+fn resolve_launch_preset(
+    presets: &[app_core::TestPreset],
+    requested: Option<&str>,
+) -> (Option<String>, Option<String>, Option<Vec<String>>) {
+    match requested {
+        Some(name) => {
+            if let Some(found) = presets.iter().find(|preset| preset.name == name) {
+                let seat = match found.agent_mode.as_str() {
+                    "ops-ptc" => Some("OPS (PTC)".to_string()),
+                    "ptc" => Some("PTC 模式".to_string()),
+                    _ => None,
+                };
+                (seat, Some(found.name.clone()), Some(found.plugins.clone()))
+            } else {
+                (Some(name.to_string()), Some(name.to_string()), None)
+            }
+        }
+        None => (None, None, Some(Vec::new())),
+    }
 }
 
 fn trim_optional(value: Option<String>) -> Option<String> {
@@ -467,21 +480,9 @@ pub fn benchmark_task_rerun(host: &impl Host, request: BenchmarkTaskRerunReq) ->
         .or_else(|| settings.source_home.clone());
     let source_home_path = resolve_source_home(source_home.as_deref());
     let source_home_record = source_home_path.to_string_lossy().into_owned();
-    let launch_preset = match run.preset.as_deref() {
-        Some(name) => {
-            let presets = host.db().list_test_presets()?;
-            if let Some(found) = presets.iter().find(|preset| preset.name == name) {
-                match found.agent_mode.as_str() {
-                    "ops-ptc" => Some("OPS (PTC)".to_string()),
-                    "ptc" => Some("PTC 模式".to_string()),
-                    _ => None,
-                }
-            } else {
-                Some(name.to_string())
-            }
-        }
-        None => None,
-    };
+    let presets = host.db().list_test_presets()?;
+    let (launch_preset, _record, launch_plugins) =
+        resolve_launch_preset(&presets, run.preset.as_deref());
     let dsh_exe = settings
         .dsh_exe
         .as_deref()
@@ -491,6 +492,7 @@ pub fn benchmark_task_rerun(host: &impl Host, request: BenchmarkTaskRerunReq) ->
     let launch = BenchmarkRequest {
         task_ids: vec![request.task_id.clone()],
         preset: launch_preset,
+        plugins: launch_plugins,
         source_home: Some(source_home_record),
         timeout_ms: settings.default_timeout_ms,
         minimize: true,
@@ -2664,5 +2666,108 @@ mod tests {
         assert!(decoded.contains("错误代码: Bash/E_ACCESSDENIED"));
         assert!(!decoded.contains('\0'));
         assert!(!decoded.contains('\u{FFFD}'));
+    }
+
+    #[test]
+    fn resolve_launch_preset_forwards_plugins_for_baselines_and_ops() {
+        let host = FakeHost::new("resolve-preset-plugins");
+        host.db.bootstrap().expect("bootstrap");
+        let presets = host.db.list_test_presets().expect("list presets");
+
+        let (seat, record, plugins) = resolve_launch_preset(&presets, Some("DSH 默认"));
+        assert_eq!(seat, None);
+        assert_eq!(record.as_deref(), Some("DSH 默认"));
+        assert_eq!(plugins, Some(vec![]));
+
+        let (seat, record, plugins) = resolve_launch_preset(&presets, Some("DSH（PTC）"));
+        assert_eq!(seat.as_deref(), Some("PTC 模式"));
+        assert_eq!(record.as_deref(), Some("DSH（PTC）"));
+        assert_eq!(plugins, Some(vec![]));
+
+        let (seat, record, plugins) = resolve_launch_preset(&presets, Some("DSH-OPS 默认"));
+        assert_eq!(seat, None);
+        assert_eq!(record.as_deref(), Some("DSH-OPS 默认"));
+        assert_eq!(plugins, Some(vec!["dsh-ops".to_string()]));
+
+        let (seat, record, plugins) = resolve_launch_preset(&presets, Some("DSH-OPS (PTC)"));
+        assert_eq!(seat.as_deref(), Some("OPS (PTC)"));
+        assert_eq!(record.as_deref(), Some("DSH-OPS (PTC)"));
+        assert_eq!(plugins, Some(vec!["dsh-ops".to_string()]));
+
+        let (seat, record, plugins) = resolve_launch_preset(&presets, None);
+        assert_eq!(seat, None);
+        assert_eq!(record, None);
+        assert_eq!(plugins, Some(vec![]));
+
+        let (seat, record, plugins) = resolve_launch_preset(&presets, Some("custom-cli-preset"));
+        assert_eq!(seat.as_deref(), Some("custom-cli-preset"));
+        assert_eq!(record.as_deref(), Some("custom-cli-preset"));
+        assert_eq!(plugins, None);
+    }
+
+    #[test]
+    fn benchmark_run_start_and_rerun_pass_preset_plugins() {
+        struct CapturingHost {
+            inner: FakeHost,
+            launched: std::sync::Mutex<Vec<BenchmarkRequest>>,
+        }
+        impl Host for CapturingHost {
+            fn db(&self) -> &QueryManager {
+                self.inner.db()
+            }
+            fn client_id(&self) -> &str {
+                self.inner.client_id()
+            }
+            fn app_version(&self) -> String {
+                self.inner.app_version()
+            }
+            fn config_root(&self) -> &Path {
+                self.inner.config_root()
+            }
+            fn start_benchmark(&self, _run_id: &str, request: &BenchmarkRequest) -> Result<()> {
+                self.launched.lock().expect("lock").push(request.clone());
+                Ok(())
+            }
+        }
+
+        let inner = FakeHost::new("capture-plugins");
+        inner.db.bootstrap().expect("bootstrap");
+        let host = CapturingHost {
+            inner,
+            launched: std::sync::Mutex::new(Vec::new()),
+        };
+
+        let start_res = benchmark_run_start(
+            &host,
+            BenchmarkRunStartReq {
+                tasks: vec!["csv-sum".to_string()],
+                preset: Some("DSH 默认".to_string()),
+                source_home: None,
+                timeout_ms: None,
+                minimize: Some(true),
+                concurrency: Some(1),
+                retries: Some(0),
+            },
+        )
+        .expect("start default baseline run");
+
+        host.db()
+            .fail_benchmark_run(&start_res.run_id, "done for test")
+            .expect("finish run");
+
+        benchmark_task_rerun(
+            &host,
+            BenchmarkTaskRerunReq {
+                run_id: start_res.run_id,
+                task_id: "csv-sum".to_string(),
+            },
+        )
+        .expect("rerun default baseline task");
+
+        let launched = host.launched.lock().expect("lock");
+        assert_eq!(launched.len(), 2);
+        assert_eq!(launched[0].plugins, Some(vec![]));
+        assert_eq!(launched[1].plugins, Some(vec![]));
+        assert!(launched[1].rerun);
     }
 }

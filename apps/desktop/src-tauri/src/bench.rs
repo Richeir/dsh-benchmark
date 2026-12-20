@@ -96,6 +96,14 @@ fn launch_arguments(run_id: &str, request: &BenchmarkRequest, root: &Path) -> Ve
         args.push("--preset".to_string());
         args.push(preset.clone());
     }
+    if let Some(plugins) = &request.plugins {
+        if plugins.is_empty() {
+            args.push("--no-plugins".to_string());
+        } else {
+            args.push("--plugins".to_string());
+            args.push(plugins.join(","));
+        }
+    }
     if let Some(source_home) = &request.source_home {
         args.push("--source-home".to_string());
         args.push(source_home.clone());
@@ -391,4 +399,52 @@ pub fn note_exit_requested(state: &Supervised) -> bool {
     state.0.exit_when_done.store(true, Ordering::SeqCst);
     supervisor.cancel_all();
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_request(plugins: Option<Vec<String>>) -> BenchmarkRequest {
+        BenchmarkRequest {
+            task_ids: vec!["csv-sum".to_string()],
+            preset: None,
+            plugins,
+            source_home: None,
+            timeout_ms: None,
+            minimize: true,
+            concurrency: 1,
+            retries: 0,
+            rerun: false,
+            artifact_dir: PathBuf::from("target/bench-desktop/run-1"),
+            runner_path: None,
+            dsh_exe: None,
+        }
+    }
+
+    #[test]
+    fn launch_arguments_passes_no_plugins_for_empty_list() {
+        let args = launch_arguments("run-1", &sample_request(Some(vec![])), Path::new("root"));
+        assert!(args.contains(&"--no-plugins".to_string()));
+        assert!(!args.contains(&"--plugins".to_string()));
+    }
+
+    #[test]
+    fn launch_arguments_passes_plugins_list() {
+        let args = launch_arguments(
+            "run-1",
+            &sample_request(Some(vec!["dsh-ops".to_string(), "dsh-live-compact".to_string()])),
+            Path::new("root"),
+        );
+        let idx = args.iter().position(|a| a == "--plugins").expect("--plugins flag");
+        assert_eq!(args.get(idx + 1).map(String::as_str), Some("dsh-ops,dsh-live-compact"));
+        assert!(!args.contains(&"--no-plugins".to_string()));
+    }
+
+    #[test]
+    fn launch_arguments_omits_plugin_flags_when_none() {
+        let args = launch_arguments("run-1", &sample_request(None), Path::new("root"));
+        assert!(!args.contains(&"--no-plugins".to_string()));
+        assert!(!args.contains(&"--plugins".to_string()));
+    }
 }
