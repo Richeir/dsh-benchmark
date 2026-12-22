@@ -1,0 +1,47 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "dsh-benchmark",
+  "version": "0.1.0",
+  "identifier": "tranquillitatis-lab.dsh-benchmark",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://127.0.0.1:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc://ipc.localhost",
+      "devCsp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; script-src 'self' 'unsafe-inline'; connect-src 'self' ipc://ipc.localhost http://127.0.0.1:1420 ws://127.0.0.1:1420"
+    },
+    "windows": [
+      {
+        "label": "main",
+        "title": "dsh-benchmark",
+        "width": 1200,
+        "height": 780,
+        "minWidth": 920,
+        "minHeight": 600,
+        "resizable": true
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDREMDRBREM2M0IzMzM2RUYKUldUdk5qTTd4cTBFVFlselJPQk1CYUVlQ3QxOXU4UXpGTTVWTng4M3pZWENuTUdOUm44d2Y4SFoK",
+      "endpoints": []
+    }
+  }
+}

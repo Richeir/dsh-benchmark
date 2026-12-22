@@ -1,0 +1,39 @@
+{
+  "name": "dsh-benchmark",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/desktop",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @app/desktop",
+    "build": "npm run build --workspace @app/desktop",
+    "typecheck": "npm run typecheck --workspace @app/desktop",
+    "typecheck:store": "tsc -p packages/model-store/tsconfig.json",
+    "test": "vitest run",
+    "bench": "node bench/src/cli.ts",
+    "bench:list": "node bench/src/cli.ts list",
+    "bench:prepare": "node bench/src/cli.ts prepare",
+    "bench:verify": "node bench/src/cli.ts verify",
+    "bench:test": "node --test \"bench/test/*.test.ts\" \"tools/bench/test/*.test.ts\"",
+    "bench:typecheck": "tsc -p bench/tsconfig.json",
+    "bench:desktop": "node tools/bench/run.ts",
+    "bench:desktop:mirror": "node tools/bench/mirror.ts",
+    "bench:desktop:typecheck": "tsc -p tools/bench/tsconfig.json",
+    "perf:baseline": "node tools/perf/baseline.ts",
+    "e2e": "node tools/e2e/ui.ts",
+    "bindings": "cargo test -p app-rpc-schema export_bindings",
+    "tauri:dev": "npm run tauri:dev --workspace @app/desktop",
+    "tauri:build": "npm run tauri:build --workspace @app/desktop",
+    "check": "npm run typecheck && npm run typecheck:store && npm run bench:typecheck && npm run bench:desktop:typecheck && npm run build && cargo check --workspace && npm run test"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.4",
+    "@types/node": "^26.6.6",
+    "playwright-core": "^1.66.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,51 @@
+/* Warm Archival Studio Paper light tokens — low-glare, high-clarity palette. */
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f0ea;
+  --panel: #faf8f4;
+  --panel-strong: #ece8df;
+  --sidebar-bg: #e9e4db;
+  --border: #dbd5c9;
+  --border-muted: #e4dfd4;
+  --border-strong: #c5beb0;
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --canvas-dot: rgba(31, 35, 40, 0.048);
+  --canvas-glow:
+    radial-gradient(960px 400px at 20% -14%, rgba(43, 95, 168, 0.05), transparent 64%),
+    radial-gradient(700px 340px at 90% -2%, rgba(21, 115, 71, 0.05), transparent 60%);
+  --text: #1c2026;
+  --text-secondary: #394048;
+  --muted: #5a626c;
+  --dim: #737b86;
+  --accent: #2b5fa8;
+  --accent-bright: #1e4b8a;
+  --accent-glow: rgba(43, 95, 168, 0.14);
+  --accent-dim: rgba(43, 95, 168, 0.09);
+  --baseline-fg: #157347;
+  --baseline-bg: rgba(21, 115, 71, 0.1);
+  --baseline-border: rgba(21, 115, 71, 0.28);
+  --success: #157347;
+  --success-dim: rgba(21, 115, 71, 0.1);
+  --danger: #b83b32;
+  --danger-dim: rgba(184, 59, 50, 0.1);
+  --warning: #a36108;
+  --warning-dim: rgba(163, 97, 8, 0.11);
+  --code-bg: #efebe3;
+  --hover-bg: rgba(31, 35, 40, 0.045);
+  --selected-bg: rgba(43, 95, 168, 0.09);
+  --input-bg: #fffdfa;
+  --input-border: #d2ccc0;
+  --input-focus-border: #7a9fd1;
+  --btn-primary-bg: #1f242c;
+  --btn-primary-text: #faf8f4;
+  --btn-danger-text: #faf8f4;
+  --modal-bg: #faf8f4;
+  --modal-border: #d5cfc3;
+  --overlay-bg: rgba(28, 32, 38, 0.34);
+  --selection-bg: rgba(43, 95, 168, 0.16);
+  --scrollbar-thumb: #c8c1b3;
+  --shadow-sm: 0 1px 2px rgba(28, 32, 38, 0.05), 0 1px 3px rgba(28, 32, 38, 0.04);
+  --shadow-md: 0 8px 24px rgba(28, 32, 38, 0.09);
+  --shadow-lg: 0 20px 54px rgba(28, 32, 38, 0.16);
+}

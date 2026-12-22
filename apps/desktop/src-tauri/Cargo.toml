@@ -1,0 +1,30 @@
+[package]
+name = "dsh-benchmark"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "dsh_benchmark_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { workspace = true }
+
+[dependencies]
+app-commands = { workspace = true }
+app-core = { workspace = true }
+app-rpc = { workspace = true }
+app-rpc-schema = { workspace = true }
+bench-runner = { workspace = true }
+env_logger = { workspace = true }
+log = { workspace = true }
+serde_json = { workspace = true }
+tauri = { workspace = true }
+tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"

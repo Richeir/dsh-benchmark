@@ -1,0 +1,12 @@
+{
+  "id": "config-hunt",
+  "title": "Resolve a setting's effective value across layered config files",
+  "prompt": "Start by reading README.md, which documents the exact JSON configuration merge order and which directories are excluded. For the production environment, determine the effective value of MAX_UPLOAD_MB and write just that integer to answer.txt, with nothing else in the file. A single trailing newline is tolerated.",
+  "fixture": {
+    "generator": "configTree",
+    "params": { "seed": 21, "packages": 4, "env": "production" }
+  },
+  "verify": [{ "type": "fileEquals", "path": "answer.txt", "expect": "answer" }],
+  "repeat": 1,
+  "timeoutMs": 120000
+}

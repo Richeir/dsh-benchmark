@@ -1,0 +1,51 @@
+/* Obsidian Telemetry Studio dark tokens. */
+
+:root {
+  color-scheme: dark;
+  --bg: #090b10;
+  --panel: #111520;
+  --panel-strong: #171d2c;
+  --sidebar-bg: #0c0f16;
+  --border: rgba(255, 255, 255, 0.085);
+  --border-muted: rgba(255, 255, 255, 0.055);
+  --border-strong: rgba(255, 255, 255, 0.17);
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --canvas-dot: rgba(255, 255, 255, 0.036);
+  --canvas-glow:
+    radial-gradient(960px 420px at 18% -12%, rgba(79, 156, 255, 0.085), transparent 62%),
+    radial-gradient(680px 340px at 88% -4%, rgba(52, 211, 153, 0.06), transparent 60%);
+  --text: #f1f4f9;
+  --text-secondary: #cbd5e1;
+  --muted: #94a3b8;
+  --dim: #64748b;
+  --accent: #4f9cff;
+  --accent-bright: #7cc0ff;
+  --accent-glow: rgba(79, 156, 255, 0.22);
+  --accent-dim: rgba(79, 156, 255, 0.14);
+  --baseline-fg: #34d399;
+  --baseline-bg: rgba(52, 211, 153, 0.13);
+  --baseline-border: rgba(52, 211, 153, 0.34);
+  --success: #34d399;
+  --success-dim: rgba(52, 211, 153, 0.14);
+  --danger: #f87171;
+  --danger-dim: rgba(248, 113, 113, 0.14);
+  --warning: #fbbf24;
+  --warning-dim: rgba(251, 191, 36, 0.14);
+  --code-bg: #0c0f16;
+  --hover-bg: rgba(255, 255, 255, 0.045);
+  --selected-bg: rgba(79, 156, 255, 0.12);
+  --input-bg: #0e121b;
+  --input-border: rgba(255, 255, 255, 0.1);
+  --input-focus-border: rgba(79, 156, 255, 0.55);
+  --btn-primary-bg: #4f9cff;
+  --btn-primary-text: #06101f;
+  --btn-danger-text: #1a0606;
+  --modal-bg: #131825;
+  --modal-border: rgba(255, 255, 255, 0.12);
+  --overlay-bg: rgba(4, 6, 10, 0.72);
+  --selection-bg: rgba(79, 156, 255, 0.3);
+  --scrollbar-thumb: rgba(148, 163, 184, 0.28);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.38);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.68);
+}
