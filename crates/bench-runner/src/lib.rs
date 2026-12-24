@@ -109,28 +109,23 @@ fn env_path(key: &str, default: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(default))
 }
 
-/// Locate the repository root that carries `tools/bench/run.ts`. Packaging
-/// may pin it explicitly; otherwise walk up from the current directory and
-/// the executable (development layout and installed tree both resolve).
-fn find_repo_root() -> Option<PathBuf> {
-    if let Ok(value) = std::env::var("DSH_BENCH_REPO_ROOT") {
-        let root = PathBuf::from(value);
-        if root.join("tools/bench/run.ts").is_file() {
-            return Some(root);
-        }
-    }
-    let mut starts = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        starts.push(cwd);
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            starts.push(parent.to_path_buf());
-        }
-    }
+fn has_runner(root: &Path) -> bool {
+    root.join("tools").join("bench").join("run.ts").is_file()
+}
+
+fn probe_candidate_root(base: &Path) -> Option<PathBuf> {
+    let candidates = [
+        base.join("bench-runtime"),
+        base.join("resources").join("bench-runtime"),
+        base.to_path_buf(),
+    ];
+    candidates.into_iter().find(|path| has_runner(path))
+}
+
+fn walk_ancestors_for_runner(starts: &[PathBuf]) -> Option<PathBuf> {
     for start in starts {
         for ancestor in start.ancestors() {
-            if ancestor.join("tools/bench/run.ts").is_file() {
+            if has_runner(ancestor) {
                 return Some(ancestor.to_path_buf());
             }
         }
@@ -138,11 +133,75 @@ fn find_repo_root() -> Option<PathBuf> {
     None
 }
 
+/// Locate the runtime root that carries `tools/bench/run.ts`.
+///
+/// Explicit `DSH_BENCH_REPO_ROOT` always wins. In debug builds we prefer
+/// walking up from cwd/exe so `tauri dev` uses the live checkout; in release
+/// builds we prefer bundled `bench-runtime/` locations from Tauri's resource
+/// directory or beside the executable before falling back to ancestor walks.
+fn find_repo_root_with_extra(extra_roots: &[PathBuf]) -> Option<PathBuf> {
+    if let Ok(value) = std::env::var("DSH_BENCH_REPO_ROOT") {
+        if let Some(root) = probe_candidate_root(Path::new(&value)) {
+            return Some(root);
+        }
+    }
+    let cwd = std::env::current_dir().ok();
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+
+    let mut ancestor_starts = Vec::new();
+    if let Some(ref dir) = cwd {
+        ancestor_starts.push(dir.clone());
+    }
+    if let Some(ref dir) = exe_dir {
+        ancestor_starts.push(dir.clone());
+    }
+
+    if cfg!(debug_assertions) {
+        if let Some(found) = walk_ancestors_for_runner(&ancestor_starts) {
+            return Some(found);
+        }
+        for root in extra_roots {
+            if let Some(found) = probe_candidate_root(root) {
+                return Some(found);
+            }
+        }
+        if let Some(ref dir) = exe_dir {
+            if let Some(found) = probe_candidate_root(dir) {
+                return Some(found);
+            }
+        }
+        None
+    } else {
+        for root in extra_roots {
+            if let Some(found) = probe_candidate_root(root) {
+                return Some(found);
+            }
+        }
+        if let Some(ref dir) = exe_dir {
+            if let Some(found) = probe_candidate_root(dir) {
+                return Some(found);
+            }
+        }
+        walk_ancestors_for_runner(&ancestor_starts)
+    }
+}
+
 impl Supervisor {
     /// Resolve node/runner/stop-script paths the way the desktop app runs them.
     pub fn from_env() -> Result<Self> {
-        let repo_root = find_repo_root().ok_or_else(|| {
-            Error::Bad("cannot find tools/bench/run.ts; set DSH_BENCH_REPO_ROOT".to_string())
+        Self::from_env_with_extra_roots(&[])
+    }
+
+    /// Resolve node/runner/stop-script paths, also probing host-provided
+    /// resource directories for a bundled `bench-runtime/`.
+    pub fn from_env_with_extra_roots(extra_roots: &[PathBuf]) -> Result<Self> {
+        let repo_root = find_repo_root_with_extra(extra_roots).ok_or_else(|| {
+            Error::Bad(
+                "cannot find tools/bench/run.ts or bench-runtime/tools/bench/run.ts; keep bench-runtime beside the executable or set DSH_BENCH_REPO_ROOT"
+                    .to_string(),
+            )
         })?;
         Ok(Self {
             node: env_path("DSH_BENCH_NODE", "node"),
@@ -426,5 +485,62 @@ fn cleanup(job: &Job, stop_script: &Path, node: &Path) {
         .status();
     for name in SECRET_FILES {
         let _ = std::fs::remove_file(job.home.join(name));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "dsh-bench-runner-test-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn probe_candidate_root_finds_bundled_bench_runtime() {
+        let base = temp_dir("bundled");
+        let run_ts = base.join("bench-runtime/tools/bench/run.ts");
+        std::fs::create_dir_all(run_ts.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&run_ts, "// stub").expect("write");
+
+        let found = probe_candidate_root(&base);
+        assert_eq!(found.as_deref(), Some(base.join("bench-runtime").as_path()));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn probe_candidate_root_finds_direct_repo_layout() {
+        let base = temp_dir("direct");
+        let run_ts = base.join("tools/bench/run.ts");
+        std::fs::create_dir_all(run_ts.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&run_ts, "// stub").expect("write");
+
+        let found = probe_candidate_root(&base);
+        assert_eq!(found.as_deref(), Some(base.as_path()));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn probe_candidate_root_finds_resources_subdir() {
+        let base = temp_dir("resources");
+        let run_ts = base.join("resources/bench-runtime/tools/bench/run.ts");
+        std::fs::create_dir_all(run_ts.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&run_ts, "// stub").expect("write");
+
+        let found = probe_candidate_root(&base);
+        assert_eq!(
+            found.as_deref(),
+            Some(base.join("resources/bench-runtime").as_path())
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

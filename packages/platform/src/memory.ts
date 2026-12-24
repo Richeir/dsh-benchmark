@@ -122,7 +122,7 @@ export function createMemoryPlatform(): Platform {
 
   return {
     windowLabel: "memory",
-    capabilities: { modelEvents: true, benchmark: false },
+    capabilities: { modelEvents: true, benchmark: false, windowControls: false },
 
     async rpc<T>(cmd: string, payload?: RpcPayload): Promise<T> {
       switch (cmd) {

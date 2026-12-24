@@ -637,9 +637,12 @@ pub fn benchmark_task_catalog(
     host: &impl Host,
     _request: BenchmarkTaskCatalogReq,
 ) -> Result<Vec<BenchmarkTaskCatalogItem>> {
-    let root = host
-        .benchmark_repo_root()
-        .ok_or_else(|| Error::Validation("benchmark task catalog is unavailable".to_string()))?;
+    let root = host.benchmark_repo_root().ok_or_else(|| {
+        Error::Validation(
+            "benchmark task catalog is unavailable (bench-runtime/tools/bench/run.ts not found; keep bench-runtime next to the executable or set DSH_BENCH_REPO_ROOT)"
+                .to_string(),
+        )
+    })?;
     let directory = root.join("bench").join("tasks");
     let entries = std::fs::read_dir(&directory)
         .map_err(|error| Error::Validation(format!("{}: {error}", directory.display())))?;
