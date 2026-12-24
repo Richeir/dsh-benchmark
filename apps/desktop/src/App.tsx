@@ -210,8 +210,8 @@ function BrandLogo() {
   return (
     <svg
       viewBox="0 0 32 32"
-      width="22"
-      height="22"
+      width="18"
+      height="18"
       fill="none"
       aria-hidden="true"
     >
@@ -280,20 +280,131 @@ function PassRateRing({ percent }: { percent: number | null }) {
   );
 }
 
-function Chevron({ direction }: { direction: "left" | "right" }) {
+function PanelLeftIcon({ open }: { open: boolean }) {
   return (
     <svg
       viewBox="0 0 24 24"
-      width="18"
-      height="18"
+      width="16"
+      height="16"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2"
+      strokeWidth="1.7"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d={direction === "left" ? "M15 6 9 12l6 6" : "M9 6l6 6-6 6"} />
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M9 4v16" />
+      {open ? <rect x="4" y="5" width="4.5" height="14" rx="1.2" fill="currentColor" fillOpacity="0.22" stroke="none" /> : null}
+    </svg>
+  );
+}
+
+function PanelRightIcon({ open }: { open: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M15 4v16" />
+      {open ? <rect x="15.5" y="5" width="4.5" height="14" rx="1.2" fill="currentColor" fillOpacity="0.22" stroke="none" /> : null}
+    </svg>
+  );
+}
+
+function RefreshIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="14"
+      height="14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+      <path d="M21 3v6h-6" />
+    </svg>
+  );
+}
+
+function WindowMinIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="13"
+      height="13"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M3 8.5h10" />
+    </svg>
+  );
+}
+
+function WindowMaxIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="12"
+      height="12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="3" y="3" width="10" height="10" rx="2" />
+    </svg>
+  );
+}
+
+function WindowRestoreIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="12"
+      height="12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="2.5" y="5" width="8.5" height="8.5" rx="1.6" />
+      <path d="M5 5V3.9A1.4 1.4 0 0 1 6.4 2.5h5.7a1.4 1.4 0 0 1 1.4 1.4v5.7A1.4 1.4 0 0 1 12.1 11H11" />
+    </svg>
+  );
+}
+
+function WindowCloseIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="13"
+      height="13"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M4 4l8 8M12 4l-8 8" />
     </svg>
   );
 }
@@ -302,11 +413,11 @@ function SunIcon() {
   return (
     <svg
       viewBox="0 0 24 24"
-      width="18"
-      height="18"
+      width="16"
+      height="16"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.8"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -321,11 +432,11 @@ function MoonIcon() {
   return (
     <svg
       viewBox="0 0 24 24"
-      width="18"
-      height="18"
+      width="16"
+      height="16"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.8"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -339,6 +450,8 @@ export function App({ store, platform }: AppProps) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const theme: "dark" | "light" = state.settings?.theme === "light" ? "light" : "dark";
   const [collapsed, setCollapsed] = useState(false);
+  const [rightPanelOpen, setRightPanelOpen] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(false);
   const [activeMenuId, setActiveMenuId] = useState(MENU_ITEMS[0].id);
   const [focusRunId, setFocusRunId] = useState<string | null>(null);
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
@@ -351,6 +464,25 @@ export function App({ store, platform }: AppProps) {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  useEffect(() => {
+    const wc = platform.windowControls;
+    if (!wc) return;
+    let disposed = false;
+    const syncMax = () => {
+      void wc.isMaximized().then((value) => {
+        if (!disposed) setIsMaximized(value);
+      }).catch(() => {
+        // Ignore window state query errors during teardown.
+      });
+    };
+    syncMax();
+    const unsubscribe = wc.onResized(syncMax);
+    return () => {
+      disposed = true;
+      unsubscribe();
+    };
+  }, [platform]);
 
   async function checkSystem() {
     setChecking(true);
@@ -379,6 +511,10 @@ export function App({ store, platform }: AppProps) {
       }
     }
   }, [platform]);
+
+  useEffect(() => {
+    void loadRuns();
+  }, [loadRuns]);
 
   useEffect(() => {
     if (activeMenuId !== "overview") return;
@@ -430,21 +566,40 @@ export function App({ store, platform }: AppProps) {
   const checksOk = systemStatus?.checks.filter((check) => check.state === "ok").length ?? 0;
   const checksReadyPct = checksTotal > 0 ? Math.round((checksOk / checksTotal) * 100) : 0;
 
+  const appClasses = [
+    "app",
+    collapsed ? "is-collapsed" : "",
+    !rightPanelOpen ? "is-right-collapsed" : "",
+    isMaximized ? "is-maximized" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const recentRuns = runs?.slice(0, 4) ?? [];
+  const windowControls = platform.capabilities.windowControls ? platform.windowControls : undefined;
+
   return (
-    <main className={collapsed ? "app is-collapsed" : "app"}>
-      <header className="topbar">
-        <div className="topbar-left">
-          <div className="topbar-brand">
+    <main className={appClasses}>
+      <header className="topbar" data-tauri-drag-region>
+        <div className="topbar-left" data-tauri-drag-region>
+          <div className="topbar-brand" data-tauri-drag-region>
             <span className="brand-mark">
               <BrandLogo />
             </span>
-            <div className="topbar-text">
-              <span className="topbar-title">dsh-benchmark</span>
-              <span className="topbar-description">
-                DeepSeek Harness 跨平台评测控制台
-              </span>
-            </div>
+            <span className="topbar-title" data-tauri-drag-region>
+              dsh-benchmark
+            </span>
           </div>
+
+          <button
+            type="button"
+            className={!collapsed ? "topbar-icon-button is-active" : "topbar-icon-button"}
+            onClick={() => setCollapsed((value) => !value)}
+            title={collapsed ? "展开左侧栏" : "收起左侧栏"}
+            aria-label={collapsed ? "展开左侧栏" : "收起左侧栏"}
+            aria-pressed={!collapsed}
+          >
+            <PanelLeftIcon open={!collapsed} />
+          </button>
 
           <span className="topbar-divider" aria-hidden="true" />
 
@@ -455,22 +610,77 @@ export function App({ store, platform }: AppProps) {
           </nav>
         </div>
 
-        <div className="status-items">
+        <div className="topbar-drag-spacer" data-tauri-drag-region />
+
+        <div className="topbar-right" data-tauri-drag-region>
           {systemStatus ? (
-            <span className="status-chip is-local">
+            <button
+              type="button"
+              className="status-chip is-local is-button"
+              onClick={() => setRightPanelOpen(true)}
+              title="查看工作台状态"
+            >
               <span className="status-dot is-online" />
               {PLATFORM_LABELS[systemStatus.platform] ?? systemStatus.platform} ·{" "}
               {ARCH_LABELS[systemStatus.arch] ?? systemStatus.arch}
-            </span>
+            </button>
           ) : null}
-          <span className="status-chip">
-            <span className="status-dot" />
-            macOS Worker · 未连接
-          </span>
-          <span className="status-chip">
-            <span className="status-dot" />
-            Linux Worker · 未连接
-          </span>
+
+          <button
+            type="button"
+            className="topbar-icon-button theme-button"
+            onClick={() => void toggleTheme()}
+            title={`主题：${themeLabel}`}
+            aria-label={`主题：${themeLabel}`}
+          >
+            {theme === "light" ? <SunIcon /> : <MoonIcon />}
+          </button>
+
+          <button
+            type="button"
+            className={rightPanelOpen ? "topbar-icon-button is-active" : "topbar-icon-button"}
+            onClick={() => setRightPanelOpen((value) => !value)}
+            title={rightPanelOpen ? "收起右侧栏" : "展开右侧栏"}
+            aria-label={rightPanelOpen ? "收起右侧栏" : "展开右侧栏"}
+            aria-pressed={rightPanelOpen}
+          >
+            <PanelRightIcon open={rightPanelOpen} />
+          </button>
+
+          {windowControls ? (
+            <>
+              <span className="topbar-divider" aria-hidden="true" />
+              <div className="window-controls" role="group" aria-label="窗口控制">
+                <button
+                  type="button"
+                  className="win-btn"
+                  onClick={() => void windowControls.minimize()}
+                  title="最小化"
+                  aria-label="最小化"
+                >
+                  <WindowMinIcon />
+                </button>
+                <button
+                  type="button"
+                  className="win-btn"
+                  onClick={() => void windowControls.toggleMaximize()}
+                  title={isMaximized ? "还原" : "最大化"}
+                  aria-label={isMaximized ? "还原" : "最大化"}
+                >
+                  {isMaximized ? <WindowRestoreIcon /> : <WindowMaxIcon />}
+                </button>
+                <button
+                  type="button"
+                  className="win-btn is-close"
+                  onClick={() => void windowControls.close()}
+                  title="关闭"
+                  aria-label="关闭"
+                >
+                  <WindowCloseIcon />
+                </button>
+              </div>
+            </>
+          ) : null}
         </div>
       </header>
 
@@ -493,29 +703,6 @@ export function App({ store, platform }: AppProps) {
             ))}
           </ul>
         </nav>
-
-        <footer className="sidebar-footer">
-          <button
-            className="footer-button"
-            onClick={() => setCollapsed((value) => !value)}
-            title={collapsed ? "展开侧栏" : "收起侧栏"}
-            aria-label={collapsed ? "展开侧栏" : "收起侧栏"}
-          >
-            <span className="menu-icon">
-              <Chevron direction={collapsed ? "right" : "left"} />
-            </span>
-            <span className="menu-label">{collapsed ? "展开" : "收起"}</span>
-          </button>
-          <button
-            className="theme-button"
-            onClick={() => void toggleTheme()}
-            title={`主题：${themeLabel}`}
-            aria-label={`主题：${themeLabel}`}
-          >
-            <span className="menu-icon">{theme === "light" ? <SunIcon /> : <MoonIcon />}</span>
-            <span className="theme-label">主题：{themeLabel}</span>
-          </button>
-        </footer>
       </aside>
 
       <section className="content" aria-label="内容区">
@@ -663,6 +850,150 @@ export function App({ store, platform }: AppProps) {
           </Suspense>
         </div>
       </section>
+
+      <aside className="right-sidebar" aria-label="工作台状态" aria-hidden={!rightPanelOpen}>
+        <div className="right-sidebar-header">
+          <span className="right-sidebar-title">工作台状态</span>
+          <div className="right-sidebar-actions">
+            <button
+              type="button"
+              className="topbar-icon-button is-sm"
+              onClick={() => {
+                void checkSystem();
+                void loadRuns();
+              }}
+              disabled={checking}
+              title="刷新状态"
+              aria-label="刷新状态"
+            >
+              <RefreshIcon />
+            </button>
+            <button
+              type="button"
+              className="topbar-icon-button is-sm"
+              onClick={() => setRightPanelOpen(false)}
+              title="收起右侧栏"
+              aria-label="收起右侧栏"
+            >
+              <WindowCloseIcon />
+            </button>
+          </div>
+        </div>
+
+        <div className="right-sidebar-body">
+          <section className="right-section">
+            <div className="right-section-title">计算节点</div>
+            <div className="node-list">
+              <div className="node-card is-online">
+                <div className="node-card-main">
+                  <span className="status-dot is-online" />
+                  <span className="node-name">
+                    {systemStatus
+                      ? `${PLATFORM_LABELS[systemStatus.platform] ?? systemStatus.platform} · ${ARCH_LABELS[systemStatus.arch] ?? systemStatus.arch}`
+                      : "本机节点"}
+                  </span>
+                </div>
+                <span className="node-state">{checking ? "检测中" : "就绪"}</span>
+              </div>
+              <div className="node-card">
+                <div className="node-card-main">
+                  <span className="status-dot" />
+                  <span className="node-name">macOS Worker</span>
+                </div>
+                <span className="node-state">未连接</span>
+              </div>
+              <div className="node-card">
+                <div className="node-card-main">
+                  <span className="status-dot" />
+                  <span className="node-name">Linux Worker</span>
+                </div>
+                <span className="node-state">未连接</span>
+              </div>
+            </div>
+          </section>
+
+          <section className="right-section">
+            <div className="right-section-header">
+              <span className="right-section-title">工具链探针</span>
+              <span className="right-section-meta">
+                {systemStatus ? `${checksOk} / ${checksTotal}` : checking ? "…" : "—"}
+              </span>
+            </div>
+            <div className="kpi-bar" aria-hidden="true">
+              <span className="kpi-bar-fill" style={{ width: `${checksReadyPct}%` }} />
+            </div>
+            {systemStatus && systemStatus.checks.length > 0 ? (
+              <div className="probe-mini-list">
+                {systemStatus.checks.map((check) => (
+                  <span
+                    key={check.id}
+                    className={`probe-mini-pill is-${check.state}`}
+                    title={check.detail ?? check.version ?? check.name}
+                  >
+                    <span className={`probe-mini-dot is-${check.state}`} />
+                    {check.name}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="right-empty">正在扫描本机工具链…</p>
+            )}
+            <button
+              type="button"
+              className="kpi-link-button"
+              onClick={() => setActiveMenuId("notes")}
+            >
+              查看环境诊断 →
+            </button>
+          </section>
+
+          <section className="right-section">
+            <div className="right-section-header">
+              <span className="right-section-title">最近运行</span>
+              {runs && runs.length > 0 ? (
+                <span className="right-section-meta">{runs.length}</span>
+              ) : null}
+            </div>
+            {recentRuns.length > 0 ? (
+              <div className="recent-run-list">
+                {recentRuns.map((run) => (
+                  <button
+                    key={run.id}
+                    type="button"
+                    className="recent-run-mini"
+                    onClick={() => {
+                      setFocusRunId(run.id);
+                      setActiveMenuId("perf");
+                    }}
+                  >
+                    <div className="recent-run-mini-top">
+                      <span className="recent-run-mini-name">{run.preset ?? run.id}</span>
+                      <span className={`bench-status is-${run.status}`}>
+                        {RUN_STATUS_LABELS[run.status] ?? run.status}
+                      </span>
+                    </div>
+                    <div className="recent-run-mini-meta">
+                      <span>{run.passed} / {run.totalTasks} 通过</span>
+                      <span>{formatElapsed(run.elapsedMs)}</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="right-empty">
+                {runsUnsupported ? "浏览器预览不读取运行历史" : "暂无历史运行记录"}
+              </p>
+            )}
+            <button
+              type="button"
+              className="kpi-link-button"
+              onClick={() => setActiveMenuId("benchmarks")}
+            >
+              前往性能测试 →
+            </button>
+          </section>
+        </div>
+      </aside>
     </main>
   );
 }

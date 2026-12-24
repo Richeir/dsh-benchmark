@@ -23,11 +23,20 @@ function toSyncUnsubscribe(pending: Promise<Unsubscribe>): Unsubscribe {
 }
 
 export function createTauriPlatform(): Platform {
-  const windowLabel = getCurrentWebviewWindow().label;
+  const appWindow = getCurrentWebviewWindow();
+  const windowLabel = appWindow.label;
 
   return {
     windowLabel,
-    capabilities: { modelEvents: true, benchmark: true },
+    capabilities: { modelEvents: true, benchmark: true, windowControls: true },
+    windowControls: {
+      minimize: () => appWindow.minimize(),
+      toggleMaximize: () => appWindow.toggleMaximize(),
+      close: () => appWindow.close(),
+      isMaximized: () => appWindow.isMaximized(),
+      startDragging: () => appWindow.startDragging(),
+      onResized: (callback) => toSyncUnsubscribe(appWindow.onResized(() => callback())),
+    },
 
     async rpc<T>(cmd: string, payload?: RpcPayload): Promise<T> {
       try {

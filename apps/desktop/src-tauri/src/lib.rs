@@ -4,6 +4,7 @@ use std::time::Duration;
 use tauri::{Emitter, Manager};
 
 mod bench;
+mod embedded_runtime;
 mod logging;
 mod rpc;
 
@@ -49,8 +50,30 @@ pub fn run() {
             let benchmark_root = app_dir.join("bench").join("runs");
             std::fs::create_dir_all(&benchmark_root)?;
             app.manage(bench::BenchmarkRoot(benchmark_root));
-            let supervisor = bench_runner::Supervisor::from_env()
-                .map(Some)
+            let mut extra_roots = Vec::new();
+            match embedded_runtime::ensure_extracted(&app_dir) {
+                Ok(extracted_root) => {
+                    log::info!(
+                        "embedded benchmark runtime ready at {}",
+                        extracted_root.display()
+                    );
+                    extra_roots.push(extracted_root);
+                }
+                Err(error) => {
+                    log::warn!("failed to extract embedded benchmark runtime: {error}");
+                }
+            }
+            if let Ok(resource_dir) = app.path().resource_dir() {
+                extra_roots.push(resource_dir);
+            }
+            let supervisor = bench_runner::Supervisor::from_env_with_extra_roots(&extra_roots)
+                .map(|supervisor| {
+                    log::info!(
+                        "benchmark runtime active at {}",
+                        supervisor.repo_root().display()
+                    );
+                    Some(supervisor)
+                })
                 .unwrap_or_else(|error| {
                     log::warn!("benchmark supervisor unavailable: {error}");
                     None
