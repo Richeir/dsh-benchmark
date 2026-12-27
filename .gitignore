@@ -40,6 +40,7 @@ report.md
 
 # Datasets and model/test caches (download or regenerate locally)
 *.jsonl
+!bench/datasets/*.jsonl
 *.parquet
 *.arrow
 

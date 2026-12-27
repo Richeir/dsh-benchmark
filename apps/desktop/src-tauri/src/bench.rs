@@ -130,6 +130,25 @@ fn launch_arguments(run_id: &str, request: &BenchmarkRequest, root: &Path) -> Ve
         args.push("--exe".to_string());
         args.push(exe.to_string_lossy().into_owned());
     }
+    if request.suite.as_deref() == Some("swebench") {
+        args.push("--suite".to_string());
+        args.push("swebench".to_string());
+        if let Some(data_path) = &request.dataset_path {
+            args.push("--data".to_string());
+            args.push(data_path.to_string_lossy().into_owned());
+        }
+        if let Some(dataset) = &request.swebench_dataset {
+            args.push("--swebench-dataset".to_string());
+            args.push(dataset.clone());
+        }
+        if let Some(python) = &request.swebench_python {
+            args.push("--swebench-python".to_string());
+            args.push(python.to_string_lossy().into_owned());
+        }
+        if request.no_grade {
+            args.push("--no-grade".to_string());
+        }
+    }
     args
 }
 
@@ -419,7 +438,37 @@ mod tests {
             artifact_dir: PathBuf::from("target/bench-desktop/run-1"),
             runner_path: None,
             dsh_exe: None,
+            suite: None,
+            dataset_path: None,
+            swebench_dataset: None,
+            swebench_python: None,
+            no_grade: false,
         }
+    }
+
+    #[test]
+    fn launch_arguments_emits_swebench_flags() {
+        let mut request = sample_request(Some(vec!["dsh-ops".to_string()]));
+        request.suite = Some("swebench".to_string());
+        request.dataset_path = Some(PathBuf::from("target/experiments/data/sample.jsonl"));
+        request.swebench_dataset = Some("SWE-bench/SWE-bench_Lite".to_string());
+        request.swebench_python = Some(PathBuf::from("target/swebench-venv/Scripts/python.exe"));
+        request.no_grade = true;
+        let args = launch_arguments("run-swe", &request, Path::new("root"));
+        assert!(args.windows(2).any(|w| w == ["--suite", "swebench"]));
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--data", "target/experiments/data/sample.jsonl"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--swebench-dataset", "SWE-bench/SWE-bench_Lite"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--swebench-python", "target/swebench-venv/Scripts/python.exe"])
+        );
+        assert!(args.contains(&"--no-grade".to_string()));
     }
 
     #[test]

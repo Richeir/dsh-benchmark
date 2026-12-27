@@ -12,11 +12,17 @@ import {
   formatMultiReportMarkdown,
   reportFileName,
 } from "./compareRuns";
+import { runSuiteTag } from "./presetHelpers";
 
 function makeRun(overrides: Partial<BenchmarkRun> = {}): BenchmarkRun {
   return {
     id: "run-1",
     status: "completed",
+    suite: null,
+    datasetPath: null,
+    swebenchDataset: null,
+    swebenchPython: null,
+    noGrade: false,
     taskIds: ["t1", "t2"],
     preset: "OPS (PTC)",
     sourceHome: null,
@@ -334,5 +340,25 @@ describe("buildMultiPairedReport & formatMultiReportMarkdown", () => {
     // Cache hit larger than input should not yield negative miss cost
     const clamped = estimateCreditsCny(100_000, 0, 500_000);
     expect(clamped).toBeCloseTo(0.002, 8);
+  });
+
+  test("tags runs and markdown reports with SWE-bench, Terminal-Bench, and builtin suites", () => {
+    expect(runSuiteTag(makeRun({ suite: null })).label).toBe("内置任务");
+    expect(runSuiteTag(makeRun({ suite: "swebench" })).label).toBe("SWE-bench");
+    expect(runSuiteTag(makeRun({ suite: "terminal-bench" })).label).toBe("Terminal-Bench");
+
+    const base: BenchmarkRunDetail = {
+      run: makeRun({ id: "swe-base", suite: "swebench", preset: "DSH 默认" }),
+      tasks: [makeTask({ runId: "swe-base", taskId: "astropy__astropy-12907" })],
+      events: [],
+    };
+    const cand: BenchmarkRunDetail = {
+      run: makeRun({ id: "swe-cand", suite: "swebench", preset: "OPS (PTC)" }),
+      tasks: [makeTask({ runId: "swe-cand", taskId: "astropy__astropy-12907" })],
+      events: [],
+    };
+    const report = buildMultiPairedReport(base, [cand], { onlyCommon: false });
+    const md = formatMultiReportMarkdown(report);
+    expect(md).toContain("[SWE-bench]");
   });
 });

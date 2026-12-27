@@ -110,6 +110,16 @@ pub struct SystemStatusReq {}
 pub struct BenchmarkRunStartReq {
     pub tasks: Vec<String>,
     #[serde(default)]
+    pub suite: Option<String>,
+    #[serde(default)]
+    pub dataset_path: Option<String>,
+    #[serde(default)]
+    pub swebench_dataset: Option<String>,
+    #[serde(default)]
+    pub swebench_python: Option<String>,
+    #[serde(default)]
+    pub no_grade: Option<bool>,
+    #[serde(default)]
     pub preset: Option<String>,
     #[serde(default)]
     pub source_home: Option<String>,
@@ -165,6 +175,32 @@ pub struct BenchmarkTaskCatalogItem {
     pub checks: Vec<String>,
     pub repeat: u32,
     pub timeout_ms: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkDatasetCatalogReq {
+    pub suite: String,
+    #[serde(default)]
+    pub data_path: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkDatasetCatalogItem {
+    pub id: String,
+    pub title: String,
+    pub repo: Option<String>,
+    pub base_commit: Option<String>,
+    pub problem_statement: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkDatasetCatalogRes {
+    pub suite: String,
+    pub data_path: Option<String>,
+    pub items: Vec<BenchmarkDatasetCatalogItem>,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -388,6 +424,47 @@ pub struct PluginBuildInstallRes {
     pub output: String,
 }
 
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SwebenchDiagnosticsReq {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SwebenchDiagnostics {
+    pub container_state: CheckState,
+    pub container_runtime: Option<String>,
+    pub container_detail: String,
+    pub venv_python: String,
+    pub venv_exists: bool,
+    pub packages_ready: bool,
+    pub missing_packages: Vec<String>,
+    pub crlf_patched: Option<bool>,
+    pub sample_dataset_path: String,
+    pub sample_dataset_exists: bool,
+    pub sample_dataset_count: u32,
+    pub repo_cache_dir: String,
+    pub required_repos: Vec<String>,
+    pub cached_repos: Vec<String>,
+    pub missing_repos: Vec<String>,
+    pub ready: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SwebenchQuickSetupReq {
+    #[serde(default)]
+    pub export_sample: Option<bool>,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SwebenchQuickSetupRes {
+    pub ok: bool,
+    pub summary: String,
+    pub output: String,
+    pub diagnostics: SwebenchDiagnostics,
+}
+
 /// One line of the runner's `events.ndjson`, delivered to the UI as
 /// `bench://event`. Unknown runner fields are allowed.
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -443,9 +520,12 @@ pub struct RpcSchema {
     pub benchmark_settings_get: (BenchmarkSettingsGetReq, BenchmarkSettings),
     pub benchmark_settings_set: (BenchmarkSettingsSetReq, BenchmarkSettings),
     pub benchmark_task_catalog: (BenchmarkTaskCatalogReq, Vec<BenchmarkTaskCatalogItem>),
+    pub benchmark_dataset_catalog: (BenchmarkDatasetCatalogReq, BenchmarkDatasetCatalogRes),
     pub benchmark_profile_inspect: (BenchmarkProfileInspectReq, BenchmarkProfileInspect),
     pub plugin_diagnostics: (PluginDiagnosticsReq, PluginDiagnostics),
     pub plugin_build_install: (PluginBuildInstallReq, PluginBuildInstallRes),
+    pub swebench_diagnostics: (SwebenchDiagnosticsReq, SwebenchDiagnostics),
+    pub swebench_quick_setup: (SwebenchQuickSetupReq, SwebenchQuickSetupRes),
 }
 
 #[derive(TS)]
@@ -482,7 +562,10 @@ pub const COMMANDS: &[&str] = &[
     "benchmark_settings_get",
     "benchmark_settings_set",
     "benchmark_task_catalog",
+    "benchmark_dataset_catalog",
     "benchmark_profile_inspect",
     "plugin_diagnostics",
     "plugin_build_install",
+    "swebench_diagnostics",
+    "swebench_quick_setup",
 ];

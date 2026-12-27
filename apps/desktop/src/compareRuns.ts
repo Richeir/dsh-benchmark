@@ -1,5 +1,5 @@
 import type { BenchmarkRun, BenchmarkRunDetail, BenchmarkTask } from "@app/shared";
-import { buildLinkedRunLabels } from "./presetHelpers";
+import { buildLinkedRunLabels, runSuiteTag } from "./presetHelpers";
 
 export type CompareChangeKind = "regression" | "fixed" | "same-pass" | "same-fail" | "partial";
 
@@ -92,6 +92,7 @@ const CONFIG_FIELDS: ReadonlyArray<{
   label: string;
   read: (run: BenchmarkRun) => string;
 }> = [
+  { key: "suite", label: "测试套件", read: (run) => runSuiteTag(run).label },
   { key: "model", label: "模型", read: (run) => run.model ?? "—" },
   { key: "provider", label: "Provider", read: (run) => run.provider ?? "—" },
   { key: "preset", label: "Agent 预设", read: (run) => run.preset ?? "默认（当前 seat）" },
@@ -1319,10 +1320,10 @@ export function formatMultiReportMarkdown(report: MultiPairedReport): string {
   const lines: string[] = [
     "# DSH-OPS Benchmark Report",
     "",
-    `Baseline: ${report.baseLabel} (${report.base.run.id.slice(0, 8)} · ${report.base.run.model ?? "model-unknown"})`,
+    `Baseline: ${report.baseLabel} [${runSuiteTag(report.base.run).label}] (${report.base.run.id.slice(0, 8)} · ${report.base.run.model ?? "model-unknown"})`,
     ...report.candidates.map(
       (cand) =>
-        `Candidate: ${cand.label} (${cand.detail.run.id.slice(0, 8)} · ${cand.detail.run.model ?? "model-unknown"})`,
+        `Candidate: ${cand.label} [${runSuiteTag(cand.detail.run).label}] (${cand.detail.run.id.slice(0, 8)} · ${cand.detail.run.model ?? "model-unknown"})`,
     ),
     `Scope: ${report.onlyCommon ? `common tasks only (${report.commonCount}/${report.totalUnionCount})` : `all tasks (${report.rows.length}, paired ${report.commonCount})`}`,
     "",

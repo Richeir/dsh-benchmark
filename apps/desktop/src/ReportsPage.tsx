@@ -18,6 +18,8 @@ import {
   isBaselineRun,
   runPluginTags,
   runPresetDisplayName,
+  runSuiteTag,
+  type RunSuiteId,
 } from "./presetHelpers";
 
 interface ReportsPageProps {
@@ -94,6 +96,7 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
   const [baseId, setBaseId] = useState<string>("");
   const [candIds, setCandIds] = useState<string[]>([]);
   const [pickerMode, setPickerMode] = useState<PickerMode>(null);
+  const [suiteFilter, setSuiteFilter] = useState<"all" | RunSuiteId>("all");
   const [loadingList, setLoadingList] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
 
@@ -107,19 +110,28 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
 
   const baselineNames = useMemo(() => collectBaselineNames(presets), [presets]);
   const baselineRuns = useMemo(
-    () => runs.filter((run) => isBaselineRun(run, baselineNames)),
-    [runs, baselineNames],
+    () =>
+      runs.filter(
+        (run) =>
+          isBaselineRun(run, baselineNames) &&
+          (suiteFilter === "all" || runSuiteTag(run).id === suiteFilter),
+      ),
+    [runs, baselineNames, suiteFilter],
   );
   const candidatePoolRuns = useMemo(
     () =>
       runs
-        .filter((run) => run.id !== baseId)
+        .filter(
+          (run) =>
+            run.id !== baseId &&
+            (suiteFilter === "all" || runSuiteTag(run).id === suiteFilter),
+        )
         .sort((a, b) => {
           const aBase = isBaselineRun(a, baselineNames) ? 1 : 0;
           const bBase = isBaselineRun(b, baselineNames) ? 1 : 0;
           return aBase - bBase;
         }),
-    [runs, baseId, baselineNames],
+    [runs, baseId, baselineNames, suiteFilter],
   );
 
   useEffect(() => {
@@ -384,6 +396,9 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
               {baseRun ? (
                 <div className="report-slot-body">
                   <div className="report-slot-head">
+                    <span className={`suite-tag ${runSuiteTag(baseRun).className}`}>
+                      {runSuiteTag(baseRun).label}
+                    </span>
                     <span className="baseline-tag">基准测试</span>
                     <strong>{runPresetDisplayName(baseRun)}</strong>
                     <span className="report-slot-action">更换</span>
@@ -417,6 +432,9 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                 <div key={run.id} className="report-cand-chip">
                   <div className="report-cand-chip-text">
                     <div className="report-cand-chip-title">
+                      <span className={`suite-tag ${runSuiteTag(run).className}`}>
+                        {runSuiteTag(run).label}
+                      </span>
                       {isBaselineRun(run, baselineNames) ? (
                         <span className="baseline-tag">基准测试</span>
                       ) : null}
@@ -1036,9 +1054,30 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                 关闭
               </button>
             </header>
+            <div className="suite-filter-bar" role="tablist" aria-label="按测试套件筛选">
+              {(
+                [
+                  ["all", "全部"],
+                  ["builtin", "内置任务"],
+                  ["swebench", "SWE-bench"],
+                  ["terminal-bench", "Terminal-Bench"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={suiteFilter === id}
+                  className={suiteFilter === id ? "suite-filter-pill is-active" : "suite-filter-pill"}
+                  onClick={() => setSuiteFilter(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <div className="run-picker-list">
               {baselineRuns.length === 0 ? (
-                <p className="bench-empty">暂无基准测试记录，请先在「性能测试」中运行基准预设。</p>
+                <p className="bench-empty">当前筛选下暂无基准测试记录。</p>
               ) : (
                 baselineRuns.map((run) => {
                   const selected = run.id === baseId;
@@ -1050,6 +1089,9 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                       onClick={() => selectBaseRun(run.id)}
                     >
                       <div className="run-picker-item-head">
+                        <span className={`suite-tag ${runSuiteTag(run).className}`}>
+                          {runSuiteTag(run).label}
+                        </span>
                         <span className="baseline-tag">基准测试</span>
                         <strong>{runPresetDisplayName(run)}</strong>
                         <span className="run-picker-item-time">{formatTimeShort(run.startedAt)}</span>
@@ -1091,9 +1133,30 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                 完成（{candIds.length}）
               </button>
             </header>
+            <div className="suite-filter-bar" role="tablist" aria-label="按测试套件筛选">
+              {(
+                [
+                  ["all", "全部"],
+                  ["builtin", "内置任务"],
+                  ["swebench", "SWE-bench"],
+                  ["terminal-bench", "Terminal-Bench"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={suiteFilter === id}
+                  className={suiteFilter === id ? "suite-filter-pill is-active" : "suite-filter-pill"}
+                  onClick={() => setSuiteFilter(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <div className="run-picker-list">
               {candidatePoolRuns.length === 0 ? (
-                <p className="bench-empty">暂无其他可对比的运行记录。</p>
+                <p className="bench-empty">当前筛选下暂无其他可对比的运行记录。</p>
               ) : (
                 candidatePoolRuns.map((run) => {
                   const checked = candIds.includes(run.id);
@@ -1108,6 +1171,9 @@ export function ReportsPage({ platform, active = true }: ReportsPageProps) {
                       <div className="run-picker-item-head">
                         <span className={checked ? "bench-run-check is-checked" : "bench-run-check"} aria-hidden="true">
                           {checked ? "✓" : ""}
+                        </span>
+                        <span className={`suite-tag ${runSuiteTag(run).className}`}>
+                          {runSuiteTag(run).label}
                         </span>
                         {isBase ? <span className="baseline-tag">基准测试</span> : null}
                         {runPluginTags(run, presets).map((plugin) => (

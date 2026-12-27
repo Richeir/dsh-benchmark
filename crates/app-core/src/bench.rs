@@ -45,6 +45,16 @@ impl Default for BenchmarkVerify {
 pub struct BenchmarkRun {
     pub id: String,
     pub status: String,
+    #[serde(default)]
+    pub suite: Option<String>,
+    #[serde(default)]
+    pub dataset_path: Option<String>,
+    #[serde(default)]
+    pub swebench_dataset: Option<String>,
+    #[serde(default)]
+    pub swebench_python: Option<String>,
+    #[serde(default)]
+    pub no_grade: bool,
     pub task_ids: Vec<String>,
     pub preset: Option<String>,
     pub source_home: Option<String>,
@@ -332,6 +342,16 @@ fn fail_run(doc: &mut RunDoc, message: &str, preserve_finished_at: bool) {
     }
 }
 
+/// Optional dataset metadata persisted alongside a benchmark run.
+#[derive(Debug, Clone, Default)]
+pub struct BenchmarkRunMeta {
+    pub suite: Option<String>,
+    pub dataset_path: Option<String>,
+    pub swebench_dataset: Option<String>,
+    pub swebench_python: Option<String>,
+    pub no_grade: bool,
+}
+
 impl QueryManager {
     fn load_run(&self, run_id: &str) -> Result<Option<RunDoc>> {
         read_document(&run_file(self.root(), run_id))
@@ -350,10 +370,36 @@ impl QueryManager {
         preset: Option<&str>,
         task_ids: &[String],
     ) -> Result<BenchmarkRun> {
+        self.create_benchmark_run_with_meta(
+            run_id,
+            artifact_root,
+            artifact_dir,
+            source_home,
+            preset,
+            task_ids,
+            BenchmarkRunMeta::default(),
+        )
+    }
+
+    pub fn create_benchmark_run_with_meta(
+        &self,
+        run_id: &str,
+        artifact_root: &Path,
+        artifact_dir: &Path,
+        source_home: Option<&str>,
+        preset: Option<&str>,
+        task_ids: &[String],
+        meta: BenchmarkRunMeta,
+    ) -> Result<BenchmarkRun> {
         let _lock = self.lock();
         let run = BenchmarkRun {
             id: run_id.to_string(),
             status: "running".to_string(),
+            suite: meta.suite,
+            dataset_path: meta.dataset_path,
+            swebench_dataset: meta.swebench_dataset,
+            swebench_python: meta.swebench_python,
+            no_grade: meta.no_grade,
             task_ids: task_ids.to_vec(),
             preset: preset.map(str::to_string),
             source_home: source_home.map(str::to_string),
@@ -1233,6 +1279,72 @@ mod tests {
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].task_id, "csv-sum");
         assert!(tasks[0].ok);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn benchmark_run_defaults_suite_fields_for_legacy_json() {
+        let legacy = r#"{
+          "id": "legacy-run",
+          "status": "completed",
+          "taskIds": ["csv-sum"],
+          "preset": null,
+          "sourceHome": null,
+          "model": null,
+          "provider": null,
+          "appVersion": null,
+          "dshBuild": null,
+          "profilePatchSha": null,
+          "profileCordisSha": null,
+          "startedAt": null,
+          "finishedAt": null,
+          "elapsedMs": null,
+          "totalTasks": 1,
+          "passed": 1,
+          "failed": 0,
+          "cancelled": false,
+          "artifactDir": "tmp/legacy",
+          "artifactRoot": null,
+          "error": null
+        }"#;
+        let run: BenchmarkRun = serde_json::from_str(legacy).expect("deserialize legacy run");
+        assert_eq!(run.suite, None);
+        assert_eq!(run.dataset_path, None);
+        assert_eq!(run.swebench_dataset, None);
+        assert_eq!(run.swebench_python, None);
+        assert!(!run.no_grade);
+
+        let dir = artifact_dir("suite-meta");
+        let db = test_db();
+        let created = db
+            .create_benchmark_run_with_meta(
+                "swe-1",
+                &dir,
+                &dir.join("swe-1"),
+                None,
+                Some("DSH (PTC)"),
+                &["astropy__astropy-12907".to_string()],
+                BenchmarkRunMeta {
+                    suite: Some("swebench".to_string()),
+                    dataset_path: Some("target/experiments/data/first4.jsonl".to_string()),
+                    swebench_dataset: Some("SWE-bench/SWE-bench_Lite".to_string()),
+                    swebench_python: None,
+                    no_grade: true,
+                },
+            )
+            .expect("create swe run");
+        assert_eq!(created.suite.as_deref(), Some("swebench"));
+        assert!(created.no_grade);
+        let reloaded = db
+            .get_benchmark_run("swe-1")
+            .expect("get swe run")
+            .expect("exists");
+        assert_eq!(reloaded.suite.as_deref(), Some("swebench"));
+        assert_eq!(
+            reloaded.dataset_path.as_deref(),
+            Some("target/experiments/data/first4.jsonl")
+        );
+        assert!(reloaded.no_grade);
         std::fs::remove_dir_all(dir).ok();
     }
 }

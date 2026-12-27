@@ -72,6 +72,16 @@ fn generate_embedded_bench_runtime() {
         &|name| name.ends_with(".task.json"),
         &mut files,
     );
+    let datasets_dir = repo_root.join("bench").join("datasets");
+    if datasets_dir.is_dir() {
+        collect_matching_files(
+            &datasets_dir,
+            &repo_root,
+            false,
+            &|name| name.ends_with(".jsonl"),
+            &mut files,
+        );
+    }
     collect_matching_files(
         &repo_root.join("bench").join("src"),
         &repo_root,

@@ -38,6 +38,23 @@ export function runPluginTags(run: BenchmarkRun, presets: readonly TestPreset[])
   return [];
 }
 
+export type RunSuiteId = "builtin" | "swebench" | "terminal-bench";
+
+/** Returns the display badge metadata for a run's benchmark suite. */
+export function runSuiteTag(run: BenchmarkRun): {
+  id: RunSuiteId;
+  label: string;
+  className: string;
+} {
+  if (run.suite === "swebench") {
+    return { id: "swebench", label: "SWE-bench", className: "is-swebench" };
+  }
+  if (run.suite === "terminal-bench") {
+    return { id: "terminal-bench", label: "Terminal-Bench", className: "is-terminal-bench" };
+  }
+  return { id: "builtin", label: "内置任务", className: "is-builtin" };
+}
+
 /** Display name for a run's preset. */
 export function runPresetDisplayName(run: BenchmarkRun): string {
   const name = run.preset?.trim() ?? "";

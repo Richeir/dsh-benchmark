@@ -46,6 +46,10 @@ import type {
 } from "./types.ts";
 
 import { createEventWriter, mergeTranscripts, writeControlFile } from "./protocol.ts";
+import { loadSwebench } from "../experiments/datasets.ts";
+import { capturePatch, ensureMirror, prepareGitWorkspace } from "../experiments/git.ts";
+import { gradeSwebenchAttempt, predictionModelName, writePredictions } from "../experiments/grading.ts";
+import type { SwebenchInstance } from "../experiments/types.ts";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 export interface PreparedTask {
@@ -53,6 +57,8 @@ export interface PreparedTask {
   readonly fixture: Fixture<Record<string, unknown>>;
   readonly fixtureSha256: string;
   readonly workspace: WorkspaceSeed;
+  readonly swebenchInstance?: SwebenchInstance;
+  readonly swebenchMirrorDir?: string;
 }
 
 export function emptyUi(): UiEvidence {
@@ -256,6 +262,15 @@ async function main(argv: readonly string[]): Promise<number> {
       "no-stop": { type: "boolean", default: false },
       rerun: { type: "boolean", default: false },
       "keep-credentials": { type: "boolean", default: false },
+      suite: { type: "string" },
+      data: { type: "string" },
+      "swebench-dataset": { type: "string" },
+      "swebench-split": { type: "string" },
+      "swebench-python": { type: "string" },
+      "swebench-test-timeout": { type: "string" },
+      "repo-cache": { type: "string" },
+      "repo-base-url": { type: "string" },
+      "no-grade": { type: "boolean", default: false },
       help: { type: "boolean", default: false },
     },
   });
@@ -290,10 +305,49 @@ task verdict is strict, and the summary reports the pass@N fraction.
     return values.help ? 0 : 2;
   }
 
+  const suite = (values.suite ?? "builtin").trim();
+  if (suite !== "builtin" && suite !== "swebench") {
+    throw new Error(`unsupported --suite: ${suite} (expected "builtin" or "swebench")`);
+  }
   const taskIds = values.tasks === undefined
     ? []
     : values.tasks.split(",").map((id) => id.trim()).filter(Boolean);
-  const tasks = selectTasks(loadTasks(), taskIds);
+  const builtinTasks = suite === "builtin" ? selectTasks(loadTasks(), taskIds) : [];
+  const swebenchInstances = (() => {
+    if (suite !== "swebench") return [] as SwebenchInstance[];
+    if (values.data === undefined || values.data.trim() === "") {
+      throw new Error("--suite swebench requires --data <jsonl-or-json>");
+    }
+    const all = loadSwebench(values.data);
+    if (taskIds.length === 0) return all;
+    const byId = new Map(all.map((item) => [item.id, item]));
+    const selected: SwebenchInstance[] = [];
+    for (const id of taskIds) {
+      const found = byId.get(id);
+      if (!found) throw new Error(`SWE-bench instance not found in ${values.data}: ${id}`);
+      selected.push(found);
+    }
+    return selected;
+  })();
+  const defaultVenvPython = path.join(repoRoot, "target", "swebench-venv", "Scripts", "python.exe");
+  const swebenchPython =
+    values["swebench-python"]?.trim() ||
+    (fs.existsSync(defaultVenvPython) ? defaultVenvPython : undefined) ||
+    process.env.DSH_SWE_PYTHON ||
+    "python";
+  const swebenchDataset = values["swebench-dataset"]?.trim() || "SWE-bench/SWE-bench_Lite";
+  const swebenchSplit = values["swebench-split"]?.trim() || "test";
+  const swebenchTestTimeoutSec = values["swebench-test-timeout"] === undefined
+    ? 600
+    : Number(values["swebench-test-timeout"]);
+  if (!Number.isFinite(swebenchTestTimeoutSec) || swebenchTestTimeoutSec <= 0) {
+    throw new Error(`invalid --swebench-test-timeout: ${values["swebench-test-timeout"]}`);
+  }
+  const repoCacheDir = path.resolve(
+    values["repo-cache"] ?? path.join(repoRoot, "target", "experiments", "_cache", "repos"),
+  );
+  const repoBaseUrl = values["repo-base-url"]?.trim() || "https://github.com";
+  const noGrade = values["no-grade"] === true;
   const name = (values["run-id"] ?? values.name ?? `bench-desktop-${new Date().toISOString().replace(/[:.]/g, "-")}`)
     .replace(/[^A-Za-z0-9._-]/g, "-");
   const rootDir = path.resolve(values.root ?? path.join(repoRoot, "target", "bench-desktop"));
@@ -343,9 +397,12 @@ task verdict is strict, and the summary reports the pass@N fraction.
       fs.rmSync(path.join(sweepDir, stale), { recursive: true, force: true });
     }
     fs.rmSync(path.join(sweepDir, "spike", "desktop"), { recursive: true, force: true });
-    for (const task of tasks) {
-      fs.rmSync(path.join(sweepDir, "workspaces", task.id), { recursive: true, force: true });
-      fs.rmSync(path.join(sweepDir, "tasks", task.id), { recursive: true, force: true });
+    const targetTaskIds = suite === "swebench"
+      ? swebenchInstances.map((instance) => instance.id)
+      : builtinTasks.map((task) => task.id);
+    for (const taskId of targetTaskIds) {
+      fs.rmSync(path.join(sweepDir, "workspaces", taskId), { recursive: true, force: true });
+      fs.rmSync(path.join(sweepDir, "tasks", taskId), { recursive: true, force: true });
     }
   }
 
@@ -363,21 +420,60 @@ task verdict is strict, and the summary reports the pass@N fraction.
   process.once("SIGINT", () => requestCancel("SIGINT"));
   process.once("SIGTERM", () => requestCancel("SIGTERM"));
 
-  const prepared: PreparedTask[] = tasks.map((task) => {
-    const fixture = generate(task.fixture.generator, task.fixture.params);
-    const workspaceDir = path.join(sweepDir, "workspaces", task.id);
-    materializeFixture(workspaceDir, fixture);
-    return {
-      task,
-      fixture,
-      fixtureSha256: fingerprintFiles(fixture.files),
-      workspace: {
-        id: randomUUID(),
-        path: path.resolve(workspaceDir),
-        title: `bench-${task.id}`,
-      },
-    };
-  });
+  const prepared: PreparedTask[] = suite === "swebench"
+    ? swebenchInstances.map((instance) => {
+        const workspaceDir = path.join(sweepDir, "workspaces", instance.id);
+        emit("prepare_workspace", { taskId: instance.id, repo: instance.repo });
+        const mirrorDir = ensureMirror(instance.repo, repoCacheDir, repoBaseUrl);
+        prepareGitWorkspace(mirrorDir, instance.baseCommit, workspaceDir);
+        return {
+          task: {
+            id: instance.id,
+            title: `${instance.repo} · ${instance.id}`,
+            prompt: instance.problemStatement,
+            fixture: {
+              generator: "swebench",
+              params: { repo: instance.repo, baseCommit: instance.baseCommit },
+            },
+            verify: [],
+            repeat: 1,
+            timeoutMs: timeoutOverride ?? 1_800_000,
+          },
+          fixture: { files: [], exports: {} },
+          fixtureSha256: instance.baseCommit,
+          workspace: {
+            id: randomUUID(),
+            path: path.resolve(workspaceDir),
+            title: `bench-${instance.id}`,
+          },
+          swebenchInstance: instance,
+          swebenchMirrorDir: mirrorDir,
+        };
+      })
+    : builtinTasks.map((task) => {
+        const fixture = generate(task.fixture.generator, task.fixture.params);
+        const workspaceDir = path.join(sweepDir, "workspaces", task.id);
+        materializeFixture(workspaceDir, fixture);
+        return {
+          task,
+          fixture,
+          fixtureSha256: fingerprintFiles(fixture.files),
+          workspace: {
+            id: randomUUID(),
+            path: path.resolve(workspaceDir),
+            title: `bench-${task.id}`,
+          },
+        };
+      });
+
+  const resetPreparedWorkspace = (entry: PreparedTask): void => {
+    if (entry.swebenchInstance && entry.swebenchMirrorDir) {
+      prepareGitWorkspace(entry.swebenchMirrorDir, entry.swebenchInstance.baseCommit, entry.workspace.path);
+    } else {
+      fs.rmSync(entry.workspace.path, { recursive: true, force: true });
+      materializeFixture(entry.workspace.path, entry.fixture);
+    }
+  };
 
   const workerCount = Math.max(1, Math.min(concurrency, prepared.length));
 
@@ -481,9 +577,8 @@ task verdict is strict, and the summary reports the pass@N fraction.
       const startedAtIso = new Date(taskStartedAt).toISOString();
       emit("attempt_start", { taskId: entry.task.id, attempt, worker: worker.index + 1 });
       if (attempt > 1) {
-        // A repeat attempt starts from a fresh fixture state.
-        fs.rmSync(entry.workspace.path, { recursive: true, force: true });
-        materializeFixture(entry.workspace.path, entry.fixture);
+        // A repeat attempt starts from a fresh fixture or base commit state.
+        resetPreparedWorkspace(entry);
       }
       const attemptDir = path.join(sweepDir, "tasks", entry.task.id, "attempts", String(attempt));
       fs.mkdirSync(attemptDir, { recursive: true });
@@ -560,7 +655,74 @@ task verdict is strict, and the summary reports the pass@N fraction.
           ? undefined
           : `session cwd ${String(metrics.cwd)} does not match ${entry.workspace.path}`;
         const uiEvidence = await readUiEvidence(desktop, seatBefore, permissionPrompts);
-        const verify: VerifyResult = await verifyWorkspace(entry.workspace.path, entry.task.verify, entry.fixture.exports);
+        let verify: VerifyResult;
+        if (entry.swebenchInstance) {
+          const patch = capturePatch(entry.workspace.path, entry.swebenchInstance.baseCommit);
+          const patchPath = path.join(attemptDir, "patch.diff");
+          fs.writeFileSync(patchPath, patch, "utf8");
+          const modelName = predictionModelName(values.preset ?? "default", attempt);
+          const predictionsPath = path.join(attemptDir, "predictions.jsonl");
+          writePredictions(predictionsPath, [
+            {
+              instance_id: entry.swebenchInstance.id,
+              model_name_or_path: modelName,
+              model_patch: patch,
+            },
+          ]);
+          const hasPatch = patch.trim().length > 0;
+          if (noGrade) {
+            verify = {
+              passed: hasPatch,
+              checks: [
+                {
+                  type: "swebench",
+                  path: "patch.diff",
+                  passed: hasPatch,
+                  detail: hasPatch ? "patch captured (grading skipped)" : "empty_patch (grading skipped)",
+                },
+              ],
+            };
+          } else if (!hasPatch) {
+            verify = {
+              passed: false,
+              checks: [
+                {
+                  type: "swebench",
+                  path: "patch.diff",
+                  passed: false,
+                  detail: "empty_patch: no diff produced",
+                },
+              ],
+            };
+          } else {
+            const grade = gradeSwebenchAttempt({
+              instanceId: entry.swebenchInstance.id,
+              armId: (values.preset ?? "default").replace(/[^A-Za-z0-9._-]+/g, "-"),
+              attempt,
+              predictionsPath,
+              modelName,
+              datasetName: swebenchDataset,
+              split: swebenchSplit,
+              graderDir: path.join(attemptDir, "grader"),
+              pythonCommand: swebenchPython,
+              maxWorkers: 1,
+              testTimeoutSec: swebenchTestTimeoutSec,
+            });
+            verify = {
+              passed: grade.resolved,
+              checks: [
+                {
+                  type: "swebench",
+                  path: grade.reportPath ?? "patch.diff",
+                  passed: grade.resolved,
+                  detail: `${grade.status}: ${grade.detail}`,
+                },
+              ],
+            };
+          }
+        } else {
+          verify = await verifyWorkspace(entry.workspace.path, entry.task.verify, entry.fixture.exports);
+        }
         const finishedAt = Date.now();
         const cancelledTask = completion.aborted;
         const ok = completion.completed && verify.passed && workspaceCwdMatches && !cancelledTask &&
@@ -640,8 +802,7 @@ task verdict is strict, and the summary reports the pass@N fraction.
                 maxRetries: retries,
                 error: result?.error ?? "failed",
               });
-              fs.rmSync(entry.workspace.path, { recursive: true, force: true });
-              materializeFixture(entry.workspace.path, entry.fixture);
+              resetPreparedWorkspace(entry);
             }
             result = await runAttempt(worker, entry, attempt);
             if (result.ok || result.cancelled || abort.signal.aborted) break;

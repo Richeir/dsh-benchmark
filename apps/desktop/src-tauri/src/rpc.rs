@@ -3,6 +3,7 @@ use app_core::{BenchmarkRun, QueryManager};
 use app_rpc::{RpcError, RpcRouter, rpc_handler_async};
 use app_rpc_schema::{
     AppMetadata, AppMetadataReq, BenchmarkArtifactReadReq, BenchmarkArtifactReadRes,
+    BenchmarkDatasetCatalogReq, BenchmarkDatasetCatalogRes,
     BenchmarkExportSessionReq, BenchmarkExportSessionRes, BenchmarkMirroredSession,
     BenchmarkPerformance, BenchmarkPerformanceReq, BenchmarkProfileInspect,
     BenchmarkProfileInspectReq, BenchmarkRunCancelReq, BenchmarkRunDeleteReq, BenchmarkRunDetail,
@@ -12,7 +13,8 @@ use app_rpc_schema::{
     BenchmarkTaskCatalogItem, BenchmarkTaskCatalogReq, BenchmarkTaskRerunReq, DatabaseInfo, DatabaseInfoReq, OpenDatabaseDirectoryReq,
     PickDirectoryReq, PluginBuildInstallReq, PluginBuildInstallRes, PluginDiagnostics,
     PluginDiagnosticsReq, SaveTextFileReq, Settings, SettingsGetReq,
-    SettingsSetReq, SystemStatus, SystemStatusReq, TestPreset, TestPresetDeleteReq,
+    SettingsSetReq, SwebenchDiagnostics, SwebenchDiagnosticsReq, SwebenchQuickSetupReq,
+    SwebenchQuickSetupRes, SystemStatus, SystemStatusReq, TestPreset, TestPresetDeleteReq,
     TestPresetListReq, TestPresetUpsertReq,
 };
 use serde_json::Value;
@@ -170,6 +172,10 @@ pub fn build_router() -> RpcRouter<AppCtx> {
         rpc_handler_async!(benchmark_task_catalog),
     );
     router.register(
+        "benchmark_dataset_catalog",
+        rpc_handler_async!(benchmark_dataset_catalog),
+    );
+    router.register(
         "benchmark_profile_inspect",
         rpc_handler_async!(benchmark_profile_inspect),
     );
@@ -180,6 +186,14 @@ pub fn build_router() -> RpcRouter<AppCtx> {
     router.register(
         "plugin_build_install",
         rpc_handler_async!(plugin_build_install),
+    );
+    router.register(
+        "swebench_diagnostics",
+        rpc_handler_async!(swebench_diagnostics),
+    );
+    router.register(
+        "swebench_quick_setup",
+        rpc_handler_async!(swebench_quick_setup),
     );
 
     router
@@ -412,6 +426,13 @@ async fn benchmark_task_catalog(
     Ok(app_commands::benchmark_task_catalog(&ctx, request)?)
 }
 
+async fn benchmark_dataset_catalog(
+    ctx: AppCtx,
+    request: BenchmarkDatasetCatalogReq,
+) -> Result<BenchmarkDatasetCatalogRes, CommandError> {
+    Ok(app_commands::benchmark_dataset_catalog(&ctx, request)?)
+}
+
 async fn benchmark_profile_inspect(
     ctx: AppCtx,
     request: BenchmarkProfileInspectReq,
@@ -433,4 +454,22 @@ async fn plugin_build_install(
     tauri::async_runtime::spawn_blocking(move || app_commands::plugin_build_install(&ctx, request))
         .await
         .map_err(|error| CommandError::Runner(format!("编译安装任务中断：{error}")))?
+}
+
+async fn swebench_diagnostics(
+    ctx: AppCtx,
+    request: SwebenchDiagnosticsReq,
+) -> Result<SwebenchDiagnostics, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || app_commands::swebench_diagnostics(&ctx, request))
+        .await
+        .map_err(|error| CommandError::Runner(format!("SWE-Bench 环境检测中断：{error}")))?
+}
+
+async fn swebench_quick_setup(
+    ctx: AppCtx,
+    request: SwebenchQuickSetupReq,
+) -> Result<SwebenchQuickSetupRes, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || app_commands::swebench_quick_setup(&ctx, request))
+        .await
+        .map_err(|error| CommandError::Runner(format!("SWE-Bench 快速准备中断：{error}")))?
 }

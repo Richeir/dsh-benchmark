@@ -131,6 +131,11 @@ export function gradeSwebenchAttempt(options: SwebenchGradeOptions): GradeRecord
     encoding: "utf8",
     maxBuffer: 128 * 1024 * 1024,
     windowsHide: true,
+    env: {
+      ...process.env,
+      PYTHONUTF8: "1",
+      PYTHONIOENCODING: "utf-8",
+    },
   });
   const logPath = path.join(options.graderDir, "grader.log");
   fs.writeFileSync(logPath, `$ ${python} ${args.join(" ")}\n\n--- stdout ---\n${result.stdout ?? ""}\n--- stderr ---\n${result.stderr ?? ""}\n`);
