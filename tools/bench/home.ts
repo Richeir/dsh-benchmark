@@ -252,11 +252,10 @@ export function createIsolatedHome(options: {
     const sourceModules = path.join(sourceProfile, "node_modules");
     const targetModules = path.join(targetProfile, "node_modules");
     if (linkModules && fs.existsSync(sourceModules) && !fs.existsSync(targetModules)) {
-      try {
-        fs.symlinkSync(path.resolve(sourceModules), targetModules, process.platform === "win32" ? "junction" : "dir");
-      } catch {
-        fs.cpSync(sourceModules, targetModules, { recursive: true, dereference: false, preserveTimestamps: true });
-      }
+      // DSH resolves profile plugins through the profile directory; a Windows
+      // junction to the source node_modules is not followed for plugin loading,
+      // so make a real copy (roughly 50 MB for the Desktop OPS profile).
+      fs.cpSync(sourceModules, targetModules, { recursive: true, dereference: false, preserveTimestamps: true });
     }
 
     const now = new Date().toISOString();

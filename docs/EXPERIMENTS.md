@@ -32,10 +32,12 @@ target/swebench-venv/Scripts/python.exe -c "import json; from datasets import lo
 
 `swebench 5.0.2` 在 Windows 用 `Path.write_text()` / `open(..., "w")` 写 `eval.sh` 和 `patch.diff`，默认会带 CRLF；复制进 Linux 容器后 `/bin/bash /eval.sh` 会把 `\r` 当成命令内容，导致 gold patch 也显示 unresolved。需要把安装目录 `swebench/harness/run_evaluation.py` 中这两处分别改为 `write_text(..., newline="\n")`（当前本地 `target/swebench-venv` 已修好）。或者在 WSL/Linux 里运行官方 harness。
 
-### 启动 DSH Desktop 的两个环境坑
+### 启动 DSH Desktop 的环境坑
 
 - `tools/spikes/launch.ts` 会优先使用 `DSH_EXE`，其次自动探测 `%LOCALAPPDATA%/Programs/DeepSeek Harness/DeepSeek Harness.exe`；也可用 `--exe "C:/Users/Auto/AppData/Local/Programs/DeepSeek Harness/DeepSeek Harness.exe"` 明确指定。
 - 在 DSH 自己的 Electron 会话里运行 CLI 会继承 `ELECTRON_RUN_AS_NODE=1`；`launch.ts` 现在会移除该变量，否则桌面程序会把 `--remote-debugging-port` 当成 Node 参数并退出。
+- OPS-PTC 的隔离 profile 需要 **真实复制** `profiles/desktop/node_modules`（约 50 MB）；Windows junction 下 DSH 不会加载 `dsh-ops`，会报 `Unknown agent preset: ops-ptc`。`createIsolatedHome` 已改为复制，运行结束仍会清理隔离目录里的模块副本。
+- 首次用 OPS-PTC 建会话时会出现“工具目录有变化”提示并抢占焦点；`sendPrompt` 会自动点击“本会话跳过”后再聚焦输入框发送题目。
 
 ### 实测运行前四题
 

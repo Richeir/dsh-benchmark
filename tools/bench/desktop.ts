@@ -308,13 +308,28 @@ export async function selectPreset(
 
 /** Type the task into the composer and submit it. */
 export async function sendPrompt(ui: DesktopUi, text: string): Promise<void> {
-  const focused = await ui.evaluate<boolean>(`(() => {
-    const boxes = [...document.querySelectorAll('[role="textbox"]')];
-    const box = boxes.find((element) => element.offsetParent !== null) ?? boxes[0];
-    if (!box) return false;
-    box.focus();
-    return document.activeElement === box;
-  })()`);
+  let focused = false;
+  for (let attempt = 0; attempt < 24 && !focused; attempt += 1) {
+    const state = await ui.evaluate<{ focused: boolean; skipped: boolean }>(`(() => {
+      // OPS-PTC can show a one-time "tool catalog changed" notice after selecting
+      // the preset. Its "skip for this session" button takes focus and keeps the
+      // composer from accepting text, so dismiss it before focusing the input.
+      const skip = [...document.querySelectorAll('button,[role=button]')].find((element) =>
+        (element.innerText || '').trim() === '本会话跳过' && element.offsetParent !== null);
+      if (skip) {
+        skip.click();
+        return { focused: false, skipped: true };
+      }
+      const boxes = [...document.querySelectorAll('[role="textbox"]')];
+      const box = boxes.find((element) => element.offsetParent !== null) ?? boxes[0];
+      if (!box) return { focused: false, skipped: false };
+      box.focus();
+      if (document.activeElement !== box) box.click();
+      return { focused: document.activeElement === box, skipped: false };
+    })()`);
+    focused = state.focused;
+    if (!focused) await delay(250);
+  }
   if (!focused) throw new Error("composer [role=textbox] not focusable");
   await ui.cmd("Input.insertText", { text });
   await ui.wait(
