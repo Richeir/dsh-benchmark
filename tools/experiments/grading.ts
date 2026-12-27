@@ -13,7 +13,11 @@ export interface PredictionRecord {
 /** Write SWE-bench's predictions JSONL format. */
 export function writePredictions(file: string, records: readonly PredictionRecord[]): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, records.map((record) => JSON.stringify(record)).join("\n") + "\n");
+  // The official harness opens predictions with Python's locale default on
+  // Windows (GBK here), so keep the JSONL pure ASCII with \u escapes.
+  const asciiJson = (record: PredictionRecord): string =>
+    JSON.stringify(record).replace(/[\u007f-\uffff]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  fs.writeFileSync(file, records.map(asciiJson).join("\n") + "\n", "ascii");
 }
 
 /** SWE-bench replaces "/" in model names for report paths, so keep this slug simple. */

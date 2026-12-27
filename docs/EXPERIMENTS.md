@@ -115,7 +115,7 @@ node tools/experiments/cli.ts report --run target/experiments/<run-id>
 - Python 环境装有 `swebench` 包，且 Docker 可运行官方评测镜像。
 - 用 `--swebench-dataset` 指定官方 dataset name/path（默认 `SWE-bench/SWE-bench_Lite`），`--swebench-python` 指定装了 swebench 的 Python（默认 `python` 或 `$DSH_SWE_PYTHON`）。
 
-空 patch 不调用官方 harness，直接记为 `empty_patch`（不计入 resolved）。判卷失败记为 `error`，不计入分母。
+空 patch 不调用官方 harness，直接记为 `empty_patch`（不计入 resolved）。判卷失败记为 `error`，不计入分母。预测 JSONL 会写成纯 ASCII（非 ASCII 字符用 `\uXXXX` 转义），避免 Windows 上官方 harness 用 GBK 默认编码读取时崩溃。
 
 ## Terminal-Bench
 

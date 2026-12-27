@@ -53,3 +53,17 @@ test("SWE-bench grader invocation reads the official report.json layout", () => 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("predictions JSONL stays ASCII so the Windows harness can read non-ASCII patches", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-exp-pred-"));
+  try {
+    const file = path.join(root, "pred.jsonl");
+    writePredictions(file, [{ instance_id: "org__repo-1", model_name_or_path: "model", model_patch: "diff --git a/a b/a\n+中文 café\n" }]);
+    const raw = fs.readFileSync(file);
+    assert.equal(raw.every((byte) => byte < 0x80), true);
+    const parsed = JSON.parse(raw.toString("utf8").trim()) as { model_patch: string };
+    assert.match(parsed.model_patch, /中文 café/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
