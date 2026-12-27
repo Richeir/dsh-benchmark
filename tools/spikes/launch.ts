@@ -12,12 +12,16 @@
 // target/spike-runs/<name>/: meta.json, stdout.log, stderr.log, electron.log,
 // cdp-targets.json, cdp-version.json, procs.txt.
 import { spawn, execFile } from 'node:child_process'
-import { mkdirSync, writeFileSync, openSync, closeSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync, openSync, closeSync, statSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import type { CdpTarget, CdpVersion, RunMeta } from './types.ts'
 
-const EXE = process.env.DSH_EXE ?? 'D:\\Software\\DeepSeek Harness\\DeepSeek Harness.exe'
+const DEFAULT_EXES = [
+  process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness', 'DeepSeek Harness.exe') : '',
+  'D:\\Software\\DeepSeek Harness\\DeepSeek Harness.exe',
+]
+const EXE = process.env.DSH_EXE ?? DEFAULT_EXES.find((candidate) => candidate !== '' && existsSync(candidate)) ?? DEFAULT_EXES[DEFAULT_EXES.length - 1]
 const RUNS = process.env.DSH_RUNS_DIR ?? 'target/spike-runs'
 
 type LoggingMode = 'stderr' | 'file'
@@ -72,6 +76,9 @@ if (opt.logging === 'stderr') args.push('--enable-logging=stderr', `--log-file=$
 args.push(...opt.arg)
 
 const env: NodeJS.ProcessEnv = { ...process.env }
+// When this launcher runs inside DSH's own Electron-as-Node host, that flag is
+// inherited; the GUI Electron binary would treat our flags as Node options.
+delete env.ELECTRON_RUN_AS_NODE
 if (opt.home) env.DSH_HOME = opt.home
 for (const kv of opt.env) {
   const i = kv.indexOf('=')

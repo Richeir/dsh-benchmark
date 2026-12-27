@@ -69,6 +69,20 @@ npm run bench:desktop -- --tasks csv-sum
 npm run bench:desktop -- --preset "DSH-OPS (PTC)" --concurrency 2 --retries 1
 ```
 
+### 命令行数据集实验（SWE-bench / Terminal-Bench）
+
+不经过桌面端 GUI，直接用 CLI 对比官方 PTC 与 OPS-PTC：
+
+```bash
+# 单题单跑 / 查看题库 / 按条件选多题
+node tools/experiments/cli.ts list --dataset swebench --data ./swebench.jsonl
+node tools/experiments/cli.ts run --dataset swebench --data ./swebench.jsonl --id django__django-11099
+node tools/experiments/cli.ts run --dataset terminal-bench --data ./terminal-bench/tasks --ids task-a,task-b --attempts 2
+node tools/experiments/cli.ts run --dataset swebench --data ./swebench.jsonl --all --filter django --limit 5
+```
+
+支持 `--arms official-ptc,ops-ptc`、`--dry-run`、`--resume`、`--no-grade`；完整参数、Docker/官方判卷前提和产物说明见 [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)。
+
 ## 常用开发命令
 
 | 命令 | 说明 |
@@ -77,6 +91,8 @@ npm run bench:desktop -- --preset "DSH-OPS (PTC)" --concurrency 2 --retries 1
 | `npm run typecheck` | 前端 TypeScript 类型检查 |
 | `npm run test` | 运行 Vitest 前端单元测试 |
 | `npm run bench:test` | 运行 `bench/` 与 `tools/bench/` 测试 |
+| `npm run experiments:typecheck` | 检查 `tools/experiments/` CLI 实验模块类型 |
+| `npm run experiments:test` | 运行 `tools/experiments/` 单元与集成测试 |
 | `npm run build` | 构建桌面端前端产物 |
 | `npm run check` | 运行全量类型检查、构建、`cargo check` 与单元测试 |
 | `npm run tauri:build` | 打包 Tauri 桌面应用 |

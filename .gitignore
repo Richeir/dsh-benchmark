@@ -1,8 +1,81 @@
+# Dependencies and build outputs
 node_modules/
 dist/
 target/
 apps/desktop/src-tauri/gen/
 apps/desktop/src-tauri/keys/
+
+# Local secrets and profile state
+.env
+.env.*
+.credentials.yaml
+.anonymous-user-id
+.dsh/
+.workspace/
+
+# Benchmark artifacts: results, grading workspaces, caches and logs
+/results/
+/artifacts/
+/outputs/
+/runs/
+/workspace/
+/workspaces/
+/logs/
+/cache/
+/caches/
+/tmp/
+/.tmp/
+/.cache/
+/.swebench/
+/.huggingface/
+/experiments/
 *.log
+*.out
+*.err
+*.pid
+*.diff
+*.patch
+summary.json
+report.md
+
+# Datasets and model/test caches (download or regenerate locally)
+*.jsonl
+*.parquet
+*.arrow
+
+# Binaries and archives
+*.exe
+*.dll
+*.pdb
+*.so
+*.dylib
+*.a
+*.lib
+*.o
+*.obj
+*.class
+*.jar
+*.bin
+*.tgz
+*.tar
+*.tar.gz
+*.zip
+*.7z
+*.pyc
+*.pyo
+
+# Python environments and tool caches
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+htmlcov/
+coverage/
+
+# OS files
 .DS_Store
 Thumbs.db

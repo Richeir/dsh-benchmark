@@ -1,0 +1,7 @@
+{
+  "extends": "../bench/tsconfig.json",
+  "include": [
+    ".",
+    "../bench"
+  ]
+}
