@@ -37,6 +37,21 @@ pub struct AppCtx {
     app_handle: tauri::AppHandle,
 }
 
+impl AppCtx {
+    /// Build a command context for the embedded MCP HTTP server.
+    pub fn for_mcp(app_handle: tauri::AppHandle) -> Self {
+        Self {
+            database: app_handle.state::<QueryManager>().inner().clone(),
+            window_label: "mcp".to_string(),
+            app_version: app_handle.package_info().version.to_string(),
+            config_root: app_handle.state::<ConfigRoot>().inner().0.clone(),
+            benchmark_root: app_handle.state::<BenchmarkRoot>().inner().0.clone(),
+            supervised: app_handle.state::<Supervised>().inner().clone(),
+            app_handle,
+        }
+    }
+}
+
 impl Host for AppCtx {
     fn db(&self) -> &QueryManager {
         &self.database

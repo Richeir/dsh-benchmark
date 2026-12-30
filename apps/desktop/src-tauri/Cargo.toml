@@ -22,6 +22,7 @@ app-core = { workspace = true }
 app-rpc = { workspace = true }
 app-rpc-schema = { workspace = true }
 bench-runner = { workspace = true }
+dsh-mcp-server = { workspace = true }
 env_logger = { workspace = true }
 log = { workspace = true }
 serde_json = { workspace = true }

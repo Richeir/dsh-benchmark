@@ -7,6 +7,7 @@ members = [
   "crates/app-core",
   "crates/app-commands",
   "crates/bench-runner",
+  "crates/mcp-server",
 ]
 
 [workspace.package]
@@ -21,6 +22,7 @@ app-core = { path = "crates/app-core" }
 app-rpc = { path = "crates/common/rpc" }
 app-rpc-schema = { path = "crates/common/rpc-schema" }
 bench-runner = { path = "crates/bench-runner" }
+dsh-mcp-server = { path = "crates/mcp-server" }
 windows = "0.62.2"
 
 chrono = "0.4"

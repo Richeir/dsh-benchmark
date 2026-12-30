@@ -1,0 +1,26 @@
+[package]
+name = "dsh-mcp-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "dsh_mcp_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "dsh-benchmark-mcp"
+path = "src/main.rs"
+
+[dependencies]
+app-commands = { workspace = true }
+app-core = { workspace = true }
+app-rpc-schema = { workspace = true }
+bench-runner = { workspace = true }
+chrono = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }

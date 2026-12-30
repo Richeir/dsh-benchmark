@@ -177,6 +177,7 @@ pub fn app_metadata(host: &impl Host, _request: AppMetadataReq) -> Result<AppMet
             "model-events".to_string(),
             "outbox".to_string(),
             "benchmark".to_string(),
+            "mcp".to_string(),
         ],
     })
 }

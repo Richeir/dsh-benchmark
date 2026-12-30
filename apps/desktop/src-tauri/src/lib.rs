@@ -8,6 +8,8 @@ mod embedded_runtime;
 mod logging;
 mod rpc;
 
+struct ManagedMcpServer(std::sync::Mutex<Option<dsh_mcp_server::http::HttpServerHandle>>);
+
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -43,7 +45,7 @@ pub fn run() {
             log::info!("config root at {}", config_root.display());
 
             app.manage(database.clone());
-            app.manage(rpc::ConfigRoot(config_root));
+            app.manage(rpc::ConfigRoot(config_root.clone()));
 
             app.manage(rpc::build_router());
 
@@ -79,6 +81,34 @@ pub fn run() {
                     None
                 });
             app.manage(bench::Supervised::new(supervisor, app.handle().clone()));
+
+            let mcp_disabled = std::env::var("DSH_BENCHMARK_MCP_DISABLE")
+                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true"))
+                .unwrap_or(false);
+            let mcp_handle = if mcp_disabled {
+                log::info!("embedded MCP HTTP server disabled via DSH_BENCHMARK_MCP_DISABLE");
+                None
+            } else {
+                let port_override = std::env::var("DSH_BENCHMARK_MCP_PORT")
+                    .ok()
+                    .and_then(|v| v.trim().parse::<u16>().ok());
+                match dsh_mcp_server::http::start(
+                    rpc::AppCtx::for_mcp(app.handle().clone()),
+                    config_root,
+                    port_override,
+                    "desktop",
+                ) {
+                    Ok(server) => {
+                        log::info!("embedded MCP HTTP server listening at {}", server.url());
+                        Some(server)
+                    }
+                    Err(error) => {
+                        log::warn!("failed to start embedded MCP HTTP server: {error}");
+                        None
+                    }
+                }
+            };
+            app.manage(ManagedMcpServer(std::sync::Mutex::new(mcp_handle)));
 
             // Local model writes are forwarded immediately, in batches, so the
             // window that made the write gets a fast echo and other windows stay
@@ -151,10 +181,16 @@ pub fn run() {
         // Closing the last window emits ExitRequested after CloseRequested is
         // allowed; menu/OS quits reach it directly. Cancel first, then let the
         // supervisor's exit callback call `app.exit(0)`.
-        if let tauri::RunEvent::ExitRequested { api, .. } = event
-            && bench::note_exit_requested(app_handle.state::<bench::Supervised>().inner())
+        if let tauri::RunEvent::ExitRequested { api, .. } = event {
+            if bench::note_exit_requested(app_handle.state::<bench::Supervised>().inner()) {
+                api.prevent_exit();
+            }
+        } else if matches!(event, tauri::RunEvent::Exit)
+            && let Some(state) = app_handle.try_state::<ManagedMcpServer>()
+            && let Ok(mut guard) = state.0.lock()
+            && let Some(mut server) = guard.take()
         {
-            api.prevent_exit();
+            server.shutdown();
         }
     });
 }
