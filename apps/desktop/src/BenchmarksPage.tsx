@@ -76,7 +76,7 @@ export function BenchmarksPage({ platform, active = true, onRunStarted }: Benchm
 
   const [timeoutSeconds, setTimeoutSeconds] = useState("");
   const [concurrency, setConcurrency] = useState(1);
-  const [retries, setRetries] = useState(1);
+  const [retries, setRetries] = useState(3);
   const [sourceHome, setSourceHome] = useState("");
   const [minimize, setMinimize] = useState(true);
   const [confirmingCost, setConfirmingCost] = useState(false);

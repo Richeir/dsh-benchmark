@@ -216,8 +216,8 @@ pub fn list_tools() -> Vec<ToolDef> {
                     "sourceHome": { "type": ["string", "null"] },
                     "timeoutMs": { "type": ["integer", "null"], "minimum": 1 },
                     "minimize": { "type": ["boolean", "null"] },
-                    "concurrency": { "type": ["integer", "null"], "minimum": 1, "maximum": 3 },
-                    "retries": { "type": ["integer", "null"], "minimum": 0, "maximum": 3 }
+                    "concurrency": { "type": ["integer", "null"], "minimum": 1, "maximum": 3, "default": 1 },
+                    "retries": { "type": ["integer", "null"], "minimum": 0, "maximum": 3, "default": 3 }
                 },
                 "required": ["tasks"]
             }),

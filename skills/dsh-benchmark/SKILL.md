@@ -115,7 +115,8 @@ CLI flags for `dsh-benchmark-mcp`:
 ## Operational Constraints
 
 - Only **one** benchmark run may be active at a time (`benchmark_run_start` rejects concurrent runs).
-- `concurrency` must be in `1..=3`.
-- `retries` must be in `0..=3`.
+- `concurrency` must be in `1..=3` (default: `1`).
+- `retries` must be in `0..=3` (default: `3`).
+- Built-in tasks default to a `60s` (`60000ms`) per-task timeout and auto-retry on timeout or failure.
 - Baseline seeded presets (`isDefault: true`, e.g., `DSH 默认`, `DSH（PTC）`) cannot be deleted or renamed.
 - On `benchmark_run_cancel` / `benchmark_task_cancel`, wait briefly or poll `benchmark_run_wait` before starting a new run.

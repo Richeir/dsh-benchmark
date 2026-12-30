@@ -296,7 +296,7 @@ pub fn benchmark_run_start(
             "并行任务数必须在 1 到 3 之间".to_string(),
         ));
     }
-    let retries = request.retries.unwrap_or(1);
+    let retries = request.retries.unwrap_or(3);
     if !(0..=3).contains(&retries) {
         return Err(Error::Validation(
             "失败重试次数必须在 0 到 3 之间".to_string(),
