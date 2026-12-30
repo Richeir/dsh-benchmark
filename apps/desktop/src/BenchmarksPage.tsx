@@ -76,7 +76,7 @@ export function BenchmarksPage({ platform, active = true, onRunStarted }: Benchm
 
   const [timeoutSeconds, setTimeoutSeconds] = useState("");
   const [concurrency, setConcurrency] = useState(1);
-  const [retries, setRetries] = useState(1);
+  const [retries, setRetries] = useState(3);
   const [sourceHome, setSourceHome] = useState("");
   const [minimize, setMinimize] = useState(true);
   const [confirmingCost, setConfirmingCost] = useState(false);
@@ -449,7 +449,7 @@ export function BenchmarksPage({ platform, active = true, onRunStarted }: Benchm
                 <input
                   type="number"
                   min="1"
-                  placeholder="留空用任务默认"
+                  placeholder="默认 60 秒"
                   value={timeoutSeconds}
                   onChange={(event) => setTimeoutSeconds(event.target.value)}
                 />

@@ -83,10 +83,29 @@ node tools/experiments/cli.ts run --dataset swebench --data ./swebench.jsonl --a
 
 支持 `--arms official-ptc,ops-ptc`、`--dry-run`、`--resume`、`--no-grade`；完整参数、Docker/官方判卷前提和产物说明见 [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)。
 
+## MCP 与 Agent Skill
+
+项目内置 MCP Server 与配套 Agent Skill（[skills/dsh-benchmark/SKILL.md](skills/dsh-benchmark/SKILL.md)），方便第三方 Harness 学习工作流并直接驱动 `dsh-benchmark`：
+
+- **桌面端内嵌 Streamable HTTP**：桌面端启动后自动监听本地端口（默认 `http://127.0.0.1:9421/mcp`，健康检查 `GET /health`），并写入发现文件 `~/.tranquillitatis-lab/dsh-benchmark/mcp-server.json`。可在应用「设置 → MCP 设置」中开关服务、修改端口（`0` = 随机端口），也可通过环境变量 `DSH_BENCHMARK_MCP_PORT` 指定端口或 `DSH_BENCHMARK_MCP_DISABLE=1` 关闭。
+- **Stdio 模式（自动代理 / 无头独立运行）**：运行 `npm run mcp` 或 `dsh-benchmark-mcp`。若桌面端正在运行则自动代理到内嵌 HTTP 服务，否则直接以无头模式读写同一配置目录并执行评测。
+
+```json
+{
+  "mcpServers": {
+    "dsh-benchmark": {
+      "command": "cargo",
+      "args": ["run", "--quiet", "-p", "dsh-mcp-server", "--bin", "dsh-benchmark-mcp", "--"]
+    }
+  }
+}
+```
+
 ## 常用开发命令
 
 | 命令 | 说明 |
 | --- | --- |
+| `npm run mcp` | 启动 `dsh-benchmark-mcp`（stdio 模式，自动代理至运行中的桌面端或无头运行） |
 | `npm run bindings` | 重新从 Rust `app-rpc-schema` 导出 TypeScript RPC 类型 |
 | `npm run typecheck` | 前端 TypeScript 类型检查 |
 | `npm run test` | 运行 Vitest 前端单元测试 |

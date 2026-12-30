@@ -667,6 +667,7 @@ mod tests {
                     dsh_install_dir: None,
                     dsh_ops_source_dir: None,
                     dsh_live_compact_source_dir: None,
+                    ..Settings::default()
                 },
                 &UpdateSource::Window {
                     label: "main".to_string(),
@@ -708,6 +709,7 @@ mod tests {
                     dsh_install_dir: None,
                     dsh_ops_source_dir: None,
                     dsh_live_compact_source_dir: None,
+                    ..Settings::default()
                 },
                 &UpdateSource::Background,
             )
@@ -909,6 +911,7 @@ mod tests {
             dsh_install_dir: Some("D:\\Program Files\\DeepSeek Harness".to_string()),
             dsh_ops_source_dir: Some("D:\\dev\\github\\dsh-ops".to_string()),
             dsh_live_compact_source_dir: Some("D:\\dev\\github\\dsh-live-compact".to_string()),
+            ..Settings::default()
         };
         database
             .set_settings(

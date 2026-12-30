@@ -50,6 +50,20 @@ pub struct Settings {
     /// Local checkout of the dsh-live-compact source tree, chosen through a native folder picker.
     #[serde(default)]
     pub dsh_live_compact_source_dir: Option<String>,
+    /// Whether to auto-start the embedded MCP HTTP server when the desktop app launches.
+    #[serde(default = "default_mcp_enabled")]
+    pub mcp_enabled: bool,
+    /// Preferred TCP port for the embedded MCP HTTP server (`0` picks a random port).
+    #[serde(default = "default_mcp_port")]
+    pub mcp_port: u16,
+}
+
+fn default_mcp_enabled() -> bool {
+    true
+}
+
+fn default_mcp_port() -> u16 {
+    9421
 }
 
 impl Default for Settings {
@@ -59,6 +73,8 @@ impl Default for Settings {
             dsh_install_dir: None,
             dsh_ops_source_dir: None,
             dsh_live_compact_source_dir: None,
+            mcp_enabled: default_mcp_enabled(),
+            mcp_port: default_mcp_port(),
         }
     }
 }

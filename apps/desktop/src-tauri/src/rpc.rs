@@ -10,7 +10,8 @@ use app_rpc_schema::{
     BenchmarkRunEventsReq, BenchmarkRunEventsRes, BenchmarkRunGetReq, BenchmarkRunListReq,
     BenchmarkRunOpenDirectoryReq, BenchmarkRunStartReq, BenchmarkRunStartRes, BenchmarkSettings,
     BenchmarkSettingsGetReq, BenchmarkSettingsSetReq, BenchmarkTaskCancelReq,
-    BenchmarkTaskCatalogItem, BenchmarkTaskCatalogReq, BenchmarkTaskRerunReq, DatabaseInfo, DatabaseInfoReq, OpenDatabaseDirectoryReq,
+    BenchmarkTaskCatalogItem, BenchmarkTaskCatalogReq, BenchmarkTaskRerunReq, DatabaseInfo, DatabaseInfoReq,
+    McpServerStatus, McpStartReq, McpStatusReq, McpStopReq, OpenDatabaseDirectoryReq,
     PickDirectoryReq, PluginBuildInstallReq, PluginBuildInstallRes, PluginDiagnostics,
     PluginDiagnosticsReq, SaveTextFileReq, Settings, SettingsGetReq,
     SettingsSetReq, SwebenchDiagnostics, SwebenchDiagnosticsReq, SwebenchQuickSetupReq,
@@ -35,6 +36,21 @@ pub struct AppCtx {
     benchmark_root: std::path::PathBuf,
     supervised: Supervised,
     app_handle: tauri::AppHandle,
+}
+
+impl AppCtx {
+    /// Build a command context for the embedded MCP HTTP server.
+    pub fn for_mcp(app_handle: tauri::AppHandle) -> Self {
+        Self {
+            database: app_handle.state::<QueryManager>().inner().clone(),
+            window_label: "mcp".to_string(),
+            app_version: app_handle.package_info().version.to_string(),
+            config_root: app_handle.state::<ConfigRoot>().inner().0.clone(),
+            benchmark_root: app_handle.state::<BenchmarkRoot>().inner().0.clone(),
+            supervised: app_handle.state::<Supervised>().inner().clone(),
+            app_handle,
+        }
+    }
 }
 
 impl Host for AppCtx {
@@ -195,6 +211,9 @@ pub fn build_router() -> RpcRouter<AppCtx> {
         "swebench_quick_setup",
         rpc_handler_async!(swebench_quick_setup),
     );
+    router.register("mcp_status", rpc_handler_async!(mcp_status));
+    router.register("mcp_start", rpc_handler_async!(mcp_start));
+    router.register("mcp_stop", rpc_handler_async!(mcp_stop));
 
     router
 }
@@ -472,4 +491,30 @@ async fn swebench_quick_setup(
     tauri::async_runtime::spawn_blocking(move || app_commands::swebench_quick_setup(&ctx, request))
         .await
         .map_err(|error| CommandError::Runner(format!("SWE-Bench 快速准备中断：{error}")))?
+}
+
+async fn mcp_status(ctx: AppCtx, _request: McpStatusReq) -> Result<McpServerStatus, CommandError> {
+    let settings = ctx.database.get_settings()?;
+    Ok(ctx
+        .app_handle
+        .state::<crate::ManagedMcpServer>()
+        .status(&settings, &ctx.config_root))
+}
+
+async fn mcp_start(ctx: AppCtx, request: McpStartReq) -> Result<McpServerStatus, CommandError> {
+    let settings = ctx.database.get_settings()?;
+    let config_root = ctx.config_root.clone();
+    let app_handle = ctx.app_handle.clone();
+    let mcp_ctx = AppCtx::for_mcp(app_handle.clone());
+    app_handle
+        .state::<crate::ManagedMcpServer>()
+        .start(mcp_ctx, config_root, request.port, &settings)
+}
+
+async fn mcp_stop(ctx: AppCtx, _request: McpStopReq) -> Result<McpServerStatus, CommandError> {
+    let settings = ctx.database.get_settings()?;
+    Ok(ctx
+        .app_handle
+        .state::<crate::ManagedMcpServer>()
+        .stop(&settings, &ctx.config_root))
 }

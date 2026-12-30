@@ -289,7 +289,7 @@ async function main(argv: readonly string[]): Promise<number> {
   --no-plugins           Disable all non-core plugins in the isolated profile
   --timeout <sec>        Per-task deadline override
   --concurrency <n>      Parallel desktop workers (1-3, default: 1)
-  --retries <n>          Automatic retries per failed attempt (0-3, default: 0)
+  --retries <n>          Automatic retries per failed or timed-out attempt (0-3, default: 3)
   --source-home <dir>    DSH_HOME carrying the desktop model credentials (default: $DSH_HOME or ~/.dsh)
   --exe <path>           Desktop executable override
   --focus                Bring the launched window to the foreground (off by default)
@@ -371,7 +371,7 @@ task verdict is strict, and the summary reports the pass@N fraction.
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 3) {
     throw new Error(`invalid --concurrency: ${values.concurrency} (expected integer 1-3)`);
   }
-  const retries = values.retries === undefined ? 0 : Number(values.retries);
+  const retries = values.retries === undefined ? 3 : Number(values.retries);
   if (!Number.isInteger(retries) || retries < 0 || retries > 3) {
     throw new Error(`invalid --retries: ${values.retries} (expected integer 0-3)`);
   }
@@ -727,11 +727,16 @@ task verdict is strict, and the summary reports the pass@N fraction.
         const cancelledTask = completion.aborted;
         const ok = completion.completed && verify.passed && workspaceCwdMatches && !cancelledTask &&
           (metrics.turnReason === null || metrics.turnReason === "completed");
+        const timeoutError = completion.timedOut
+          ? `timeout after ${Math.round(timeoutMs / 1_000)}s`
+          : undefined;
         const taskError = cancelledTask
           ? abort.signal.aborted
             ? `cancelled${cancelReason === null ? "" : ` by ${cancelReason}`}`
             : "cancelled by user"
-          : cwdError;
+          : timeoutError && cwdError
+            ? `${timeoutError}; ${cwdError}`
+            : (timeoutError ?? cwdError);
         const result: AttemptResult = {
           attempt,
           startedAt: startedAtIso,
@@ -800,7 +805,8 @@ task verdict is strict, and the summary reports the pass@N fraction.
                 attempt,
                 retry,
                 maxRetries: retries,
-                error: result?.error ?? "failed",
+                timedOut: result?.timedOut ?? false,
+                error: result?.error ?? (result?.timedOut ? "timeout" : "failed"),
               });
               resetPreparedWorkspace(entry);
             }

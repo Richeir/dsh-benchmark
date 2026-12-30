@@ -16,8 +16,8 @@ import type { CheckType, Task, VerifyCheck } from "./types.ts";
 
 /** The directory holding `*.task.json`. */
 export const TASKS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "tasks");
-/** The per-task deadline when a task does not set one: 15 min, in milliseconds. */
-export const DEFAULT_TIMEOUT_MS = 900_000;
+/** The per-task deadline when a task does not set one: 60 s, in milliseconds. */
+export const DEFAULT_TIMEOUT_MS = 60_000;
 /** The floor a `timeoutMs` may take (1000 ms): below it a task measures the killer, not the model. */
 export const MIN_TIMEOUT_MS = 1_000;
 /** The ceiling a `timeoutMs` may take (86_400_000 ms = 24 h). */

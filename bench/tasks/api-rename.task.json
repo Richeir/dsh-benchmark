@@ -12,5 +12,5 @@
     { "type": "command", "command": "node", "args": ["check.mjs"], "exitCode": 0 }
   ],
   "repeat": 1,
-  "timeoutMs": 1800000
+  "timeoutMs": 60000
 }

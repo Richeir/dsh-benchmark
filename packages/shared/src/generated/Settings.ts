@@ -12,4 +12,12 @@ dshOpsSourceDir: string | null,
 /**
  * Local checkout of the dsh-live-compact source tree, chosen through a native folder picker.
  */
-dshLiveCompactSourceDir: string | null, };
+dshLiveCompactSourceDir: string | null, 
+/**
+ * Whether to auto-start the embedded MCP HTTP server when the desktop app launches.
+ */
+mcpEnabled: boolean, 
+/**
+ * Preferred TCP port for the embedded MCP HTTP server (`0` picks a random port).
+ */
+mcpPort: number, };

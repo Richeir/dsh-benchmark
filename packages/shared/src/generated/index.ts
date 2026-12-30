@@ -65,3 +65,7 @@ export type { SwebenchDiagnostics } from "./SwebenchDiagnostics";
 export type { SwebenchDiagnosticsReq } from "./SwebenchDiagnosticsReq";
 export type { SwebenchQuickSetupReq } from "./SwebenchQuickSetupReq";
 export type { SwebenchQuickSetupRes } from "./SwebenchQuickSetupRes";
+export type { McpServerStatus } from "./McpServerStatus";
+export type { McpStartReq } from "./McpStartReq";
+export type { McpStatusReq } from "./McpStatusReq";
+export type { McpStopReq } from "./McpStopReq";

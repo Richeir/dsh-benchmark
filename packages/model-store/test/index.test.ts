@@ -7,6 +7,8 @@ const settings = (theme = "dark"): Settings => ({
   dshInstallDir: null,
   dshOpsSourceDir: null,
   dshLiveCompactSourceDir: null,
+  mcpEnabled: true,
+  mcpPort: 9421,
 });
 
 const preset = (): TestPreset => ({
