@@ -487,6 +487,36 @@ pub struct BenchmarkRunDetail {
     pub events: Vec<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct McpStatusReq {}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct McpStartReq {
+    #[serde(default)]
+    pub port: Option<u16>,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct McpStopReq {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerStatus {
+    pub running: bool,
+    pub url: Option<String>,
+    pub health_url: Option<String>,
+    pub host: String,
+    pub port: Option<u16>,
+    pub configured_port: u16,
+    pub auto_start: bool,
+    pub discovery_path: String,
+    pub mode: Option<String>,
+    pub started_at: Option<String>,
+}
+
 /// Single source of truth for the command surface.
 ///
 /// `ts-rs` generates the TypeScript bindings from this type and its
@@ -526,6 +556,9 @@ pub struct RpcSchema {
     pub plugin_build_install: (PluginBuildInstallReq, PluginBuildInstallRes),
     pub swebench_diagnostics: (SwebenchDiagnosticsReq, SwebenchDiagnostics),
     pub swebench_quick_setup: (SwebenchQuickSetupReq, SwebenchQuickSetupRes),
+    pub mcp_status: (McpStatusReq, McpServerStatus),
+    pub mcp_start: (McpStartReq, McpServerStatus),
+    pub mcp_stop: (McpStopReq, McpServerStatus),
 }
 
 #[derive(TS)]
@@ -568,4 +601,7 @@ pub const COMMANDS: &[&str] = &[
     "plugin_build_install",
     "swebench_diagnostics",
     "swebench_quick_setup",
+    "mcp_status",
+    "mcp_start",
+    "mcp_stop",
 ];

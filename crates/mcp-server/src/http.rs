@@ -15,7 +15,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use uuid::Uuid;
 
-pub const DEFAULT_MCP_PORT: u16 = 18421;
+pub const DEFAULT_MCP_PORT: u16 = 9421;
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_HEADER_LINE_BYTES: usize = 16 * 1024;
 

@@ -648,6 +648,8 @@ export function App({ store, platform }: AppProps) {
         dshInstallDir: null,
         dshOpsSourceDir: null,
         dshLiveCompactSourceDir: null,
+        mcpEnabled: true,
+        mcpPort: 9421,
       }),
       theme: theme === "dark" ? "light" : "dark",
     };

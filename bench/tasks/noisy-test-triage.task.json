@@ -12,5 +12,5 @@
     { "type": "command", "command": "node", "args": ["runner.js"], "exitCode": 1 }
   ],
   "repeat": 1,
-  "timeoutMs": 900000
+  "timeoutMs": 60000
 }

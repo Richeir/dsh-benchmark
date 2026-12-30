@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { RpcError, type Platform } from "@app/platform";
-import type { BenchmarkSettings, DatabaseInfo, Settings } from "@app/shared";
+import type { BenchmarkSettings, DatabaseInfo, McpServerStatus, Settings } from "@app/shared";
 
 interface SettingsPageProps {
   platform: Platform;
@@ -9,7 +9,7 @@ interface SettingsPageProps {
 type SourceField = "dshInstallDir" | "dshOpsSourceDir" | "dshLiveCompactSourceDir";
 type BenchDirField = "sourceHome" | "artifactRoot";
 type PickField = SourceField | BenchDirField;
-type SettingsTab = "general" | "benchmark";
+type SettingsTab = "general" | "benchmark" | "mcp";
 
 const PRESET_OPTIONS = [
   { value: "OPS (PTC)", label: "OPS (PTC)" },
@@ -29,7 +29,24 @@ const DEFAULT_SETTINGS: Settings = {
   dshInstallDir: null,
   dshOpsSourceDir: null,
   dshLiveCompactSourceDir: null,
+  mcpEnabled: true,
+  mcpPort: 9421,
 };
+
+const DEFAULT_MCP_PORT = 9421;
+
+const MCP_STDIO_SNIPPET = JSON.stringify(
+  {
+    mcpServers: {
+      "dsh-benchmark": {
+        command: "cargo",
+        args: ["run", "--quiet", "-p", "dsh-mcp-server", "--bin", "dsh-benchmark-mcp", "--"],
+      },
+    },
+  },
+  null,
+  2,
+);
 
 const DEFAULT_BENCH_SETTINGS: BenchmarkSettings = {
   sourceHome: null,
@@ -88,6 +105,13 @@ export function SettingsPage({ platform }: SettingsPageProps) {
   const [openError, setOpenError] = useState(false);
   const [picking, setPicking] = useState<PickField | null>(null);
   const [pickResult, setPickResult] = useState<PickResult | null>(null);
+  const [mcpStatus, setMcpStatus] = useState<McpServerStatus | null>(null);
+  const [mcpEnabledDraft, setMcpEnabledDraft] = useState(true);
+  const [mcpPortDraft, setMcpPortDraft] = useState(String(DEFAULT_MCP_PORT));
+  const [mcpBusy, setMcpBusy] = useState<"start" | "stop" | "save" | null>(null);
+  const [mcpMessage, setMcpMessage] = useState<string | null>(null);
+  const [mcpError, setMcpError] = useState<string | null>(null);
+  const [mcpCopied, setMcpCopied] = useState<"url" | "snippet" | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -104,10 +128,24 @@ export function SettingsPage({ platform }: SettingsPageProps) {
     platform
       .rpc<Settings>("settings_get")
       .then((result) => {
-        if (active) setSettings(result);
+        if (!active) return;
+        setSettings(result);
+        setMcpEnabledDraft(result.mcpEnabled);
+        setMcpPortDraft(String(result.mcpPort));
       })
       .catch((cause) => {
         if (active) setLoadError(String(cause));
+      });
+
+    platform
+      .rpc<McpServerStatus>("mcp_status")
+      .then((result) => {
+        if (active) setMcpStatus(result);
+      })
+      .catch((cause) => {
+        if (active && !(cause instanceof RpcError && cause.code === "unsupported")) {
+          setMcpError(cause instanceof Error ? cause.message : String(cause));
+        }
       });
 
     platform
@@ -261,6 +299,111 @@ export function SettingsPage({ platform }: SettingsPageProps) {
     }
   }
 
+  function parseMcpPortDraft(): number | null {
+    const trimmed = mcpPortDraft.trim();
+    if (trimmed === "") return null;
+    const parsed = Number(trimmed);
+    if (!Number.isInteger(parsed) || (parsed !== 0 && (parsed < 1024 || parsed > 65535))) {
+      return null;
+    }
+    return parsed;
+  }
+
+  async function handleMcpStart() {
+    if (mcpBusy !== null) return;
+    const port = parseMcpPortDraft();
+    if (port === null) {
+      setMcpError("端口必须是 0（随机端口）或 1024–65535 之间的整数");
+      setMcpMessage(null);
+      return;
+    }
+    setMcpBusy("start");
+    setMcpMessage(null);
+    setMcpError(null);
+    try {
+      const nextStatus = await platform.rpc<McpServerStatus>("mcp_start", { port });
+      setMcpStatus(nextStatus);
+      setMcpMessage(
+        nextStatus.url ? `MCP 服务已开启：${nextStatus.url}` : "MCP 服务已开启",
+      );
+    } catch (cause) {
+      setMcpError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setMcpBusy(null);
+    }
+  }
+
+  async function handleMcpStop() {
+    if (mcpBusy !== null) return;
+    setMcpBusy("stop");
+    setMcpMessage(null);
+    setMcpError(null);
+    try {
+      const nextStatus = await platform.rpc<McpServerStatus>("mcp_stop");
+      setMcpStatus(nextStatus);
+      setMcpMessage("MCP 服务已关闭");
+    } catch (cause) {
+      setMcpError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setMcpBusy(null);
+    }
+  }
+
+  async function handleMcpSave() {
+    if (mcpBusy !== null) return;
+    const port = parseMcpPortDraft();
+    if (port === null) {
+      setMcpError("端口必须是 0（随机端口）或 1024–65535 之间的整数");
+      setMcpMessage(null);
+      return;
+    }
+    const previousPort = settings?.mcpPort ?? DEFAULT_MCP_PORT;
+    setMcpBusy("save");
+    setMcpMessage(null);
+    setMcpError(null);
+    try {
+      const next: Settings = {
+        ...(settings ?? DEFAULT_SETTINGS),
+        mcpEnabled: mcpEnabledDraft,
+        mcpPort: port,
+      };
+      const saved = await platform.rpc<Settings>("settings_set", { settings: next });
+      setSettings(saved);
+      setMcpEnabledDraft(saved.mcpEnabled);
+      setMcpPortDraft(String(saved.mcpPort));
+
+      if (mcpStatus?.running && port !== previousPort) {
+        const restarted = await platform.rpc<McpServerStatus>("mcp_start", { port });
+        setMcpStatus(restarted);
+        setMcpMessage(
+          restarted.url
+            ? `已保存并重启 MCP 服务：${restarted.url}`
+            : "已保存并重启 MCP 服务",
+        );
+      } else {
+        const refreshed = await platform.rpc<McpServerStatus>("mcp_status");
+        setMcpStatus(refreshed);
+        setMcpMessage("已保存 MCP 设置");
+      }
+    } catch (cause) {
+      setMcpError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setMcpBusy(null);
+    }
+  }
+
+  async function copyMcpText(kind: "url" | "snippet", text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setMcpCopied(kind);
+      window.setTimeout(() => {
+        setMcpCopied((current) => (current === kind ? null : current));
+      }, 1600);
+    } catch {
+      setMcpError("复制到剪贴板失败");
+    }
+  }
+
   const installDirValue = settings?.dshInstallDir ?? null;
   const installDirBusy = picking === "dshInstallDir";
   const installDirResult = pickResult?.field === "dshInstallDir" ? pickResult : null;
@@ -270,7 +413,7 @@ export function SettingsPage({ platform }: SettingsPageProps) {
       <header className="bench-header">
         <div className="settings-header">
           <h2>设置</h2>
-          <p>管理 DeepSeek Harness 安装目录、插件源码目录、测试设置与本地存储。</p>
+          <p>管理 DeepSeek Harness 安装目录、插件源码目录、测试设置、MCP 服务与本地存储。</p>
         </div>
 
         <nav className="bench-tabs" aria-label="设置视图">
@@ -287,6 +430,13 @@ export function SettingsPage({ platform }: SettingsPageProps) {
             onClick={() => setActiveTab("benchmark")}
           >
             测试设置
+          </button>
+          <button
+            type="button"
+            className={activeTab === "mcp" ? "bench-tab is-active" : "bench-tab"}
+            onClick={() => setActiveTab("mcp")}
+          >
+            MCP 设置
           </button>
         </nav>
       </header>
@@ -509,11 +659,11 @@ export function SettingsPage({ platform }: SettingsPageProps) {
 
               <div className="bench-field-row">
                 <label className="bench-field">
-                  <span className="bench-label">默认单任务超时（秒，留空用任务默认）</span>
+                  <span className="bench-label">默认单任务超时（秒，留空默认 60 秒）</span>
                   <input
                     type="number"
                     min="1"
-                    placeholder="例如 300"
+                    placeholder="默认 60"
                     value={benchTimeoutSeconds}
                     onChange={(event) => setBenchTimeoutSeconds(event.target.value)}
                   />
@@ -616,6 +766,205 @@ export function SettingsPage({ platform }: SettingsPageProps) {
             </p>
           </div>
         )
+      ) : null}
+
+      {activeTab === "mcp" ? (
+        <div className="check-card bench-card bench-settings-card">
+          <header className="check-card-header">
+            <div>
+              <h3>MCP 服务控制</h3>
+              <p className="check-card-subtitle">
+                通过本地 Streamable HTTP 暴露 MCP 接口，供第三方 Harness 自动化控制 dsh-benchmark
+              </p>
+            </div>
+            <span className={mcpStatus?.running ? "save-status" : "settings-muted"}>
+              {mcpStatus ? (mcpStatus.running ? "运行中" : "已停止") : "读取中…"}
+            </span>
+          </header>
+
+          <div className="settings-list">
+            <div className="settings-item">
+              <div className="settings-item-main">
+                <div className="settings-item-head">
+                  <span className="settings-item-title">当前服务地址</span>
+                  <span className="settings-item-desc">仅监听本机回环地址（127.0.0.1）</span>
+                </div>
+                <div className="settings-item-value">
+                  {mcpStatus?.running && mcpStatus.url ? (
+                    <code className="settings-path" title={mcpStatus.url}>
+                      {mcpStatus.url}
+                    </code>
+                  ) : (
+                    <span className="settings-muted">服务未运行</span>
+                  )}
+                </div>
+              </div>
+              <div className="settings-item-actions">
+                {mcpStatus?.running && mcpStatus.url ? (
+                  <button
+                    type="button"
+                    className="ghost-button settings-action-btn"
+                    onClick={() => void copyMcpText("url", mcpStatus.url!)}
+                  >
+                    {mcpCopied === "url" ? "已复制" : "复制地址"}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="primary-button settings-action-btn"
+                  onClick={() => void handleMcpStart()}
+                  disabled={mcpBusy !== null || mcpStatus?.running === true}
+                >
+                  {mcpBusy === "start" ? "开启中…" : "开启"}
+                </button>
+                <button
+                  type="button"
+                  className="ghost-button settings-action-btn"
+                  onClick={() => void handleMcpStop()}
+                  disabled={mcpBusy !== null || !mcpStatus?.running}
+                >
+                  {mcpBusy === "stop" ? "关闭中…" : "关闭"}
+                </button>
+              </div>
+            </div>
+
+            {mcpStatus?.running && mcpStatus.healthUrl ? (
+              <div className="settings-item">
+                <div className="settings-item-main">
+                  <div className="settings-item-head">
+                    <span className="settings-item-title">健康检查地址</span>
+                    <span className="settings-item-desc">GET 返回服务存活状态</span>
+                  </div>
+                  <div className="settings-item-value">
+                    <code className="settings-path" title={mcpStatus.healthUrl}>
+                      {mcpStatus.healthUrl}
+                    </code>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="settings-item">
+              <div className="settings-item-main">
+                <div className="settings-item-head">
+                  <span className="settings-item-title">发现文件路径</span>
+                  <span className="settings-item-desc">stdio 代理与第三方工具通过此文件自动发现端口</span>
+                </div>
+                <div className="settings-item-value">
+                  <code
+                    className="settings-path"
+                    title={mcpStatus?.discoveryPath ?? "~/.tranquillitatis-lab/dsh-benchmark/mcp-server.json"}
+                  >
+                    {mcpStatus?.discoveryPath ?? "~/.tranquillitatis-lab/dsh-benchmark/mcp-server.json"}
+                  </code>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="settings-section-head">
+            <h3>服务配置</h3>
+            <span>端口 0 表示由系统自动分配随机可用端口；修改后若服务运行中将自动重启</span>
+          </div>
+
+          <form
+            className="bench-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleMcpSave();
+            }}
+          >
+            <div className="bench-field-row">
+              <label className="bench-field">
+                <span className="bench-label">监听端口（默认 9421，0 = 随机端口）</span>
+                <div className="bench-input-group">
+                  <input
+                    type="number"
+                    min="0"
+                    max="65535"
+                    value={mcpPortDraft}
+                    onChange={(event) => {
+                      setMcpPortDraft(event.target.value);
+                      setMcpMessage(null);
+                      setMcpError(null);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    onClick={() => {
+                      setMcpPortDraft("0");
+                      setMcpMessage(null);
+                      setMcpError(null);
+                    }}
+                  >
+                    随机端口
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    onClick={() => {
+                      setMcpPortDraft(String(DEFAULT_MCP_PORT));
+                      setMcpMessage(null);
+                      setMcpError(null);
+                    }}
+                  >
+                    恢复 9421
+                  </button>
+                </div>
+              </label>
+
+              <label className="bench-field">
+                <span className="bench-label">监听地址</span>
+                <input type="text" value="127.0.0.1" readOnly disabled />
+              </label>
+            </div>
+
+            <label className="bench-field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <input
+                type="checkbox"
+                checked={mcpEnabledDraft}
+                onChange={(event) => {
+                  setMcpEnabledDraft(event.target.checked);
+                  setMcpMessage(null);
+                  setMcpError(null);
+                }}
+              />
+              <span className="bench-label" style={{ margin: 0 }}>
+                启动应用时自动开启 MCP 服务
+              </span>
+            </label>
+
+            {mcpError ? <p className="bench-error">{mcpError}</p> : null}
+            {mcpMessage ? <p className="save-status">{mcpMessage}</p> : null}
+
+            <div className="bench-inline-actions">
+              <button type="submit" className="primary-button" disabled={mcpBusy !== null}>
+                {mcpBusy === "save" ? "保存中…" : "保存设置"}
+              </button>
+            </div>
+          </form>
+
+          <div className="settings-section-head">
+            <h3>第三方 Harness 接入（.mcp.json）</h3>
+            <span>通过 stdio 接入时会自动代理至运行中的桌面端，或回退到无头模式</span>
+          </div>
+
+          <div className="settings-item">
+            <div className="settings-item-main">
+              <pre className="settings-path" style={{ whiteSpace: "pre-wrap", margin: 0 }}>
+                {MCP_STDIO_SNIPPET}
+              </pre>
+            </div>
+            <button
+              type="button"
+              className="ghost-button settings-action-btn"
+              onClick={() => void copyMcpText("snippet", MCP_STDIO_SNIPPET)}
+            >
+              {mcpCopied === "snippet" ? "已复制" : "复制配置"}
+            </button>
+          </div>
+        </div>
       ) : null}
     </div>
   );

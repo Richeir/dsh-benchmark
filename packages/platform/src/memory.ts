@@ -1,6 +1,8 @@
 import type {
   AppMetadata,
   DatabaseInfo,
+  McpServerStatus,
+  McpStartReq,
   PluginDiagnostics,
   PluginStatus,
   BenchmarkSettings,
@@ -90,7 +92,28 @@ export function createMemoryPlatform(): Platform {
     dshInstallDir: null,
     dshOpsSourceDir: null,
     dshLiveCompactSourceDir: null,
+    mcpEnabled: true,
+    mcpPort: 9421,
   };
+
+  let mcpRunning = false;
+  let mcpActivePort: number | null = null;
+  let mcpStartedAt: string | null = null;
+
+  function buildMcpStatus(): McpServerStatus {
+    return {
+      running: mcpRunning,
+      url: mcpRunning && mcpActivePort !== null ? `http://127.0.0.1:${mcpActivePort}/mcp` : null,
+      healthUrl: mcpRunning && mcpActivePort !== null ? `http://127.0.0.1:${mcpActivePort}/health` : null,
+      host: "127.0.0.1",
+      port: mcpRunning ? mcpActivePort : null,
+      configuredPort: settings.mcpPort,
+      autoStart: settings.mcpEnabled,
+      discoveryPath: "~/.tranquillitatis-lab/dsh-benchmark/mcp-server.json",
+      mode: mcpRunning ? "memory" : null,
+      startedAt: mcpStartedAt,
+    };
+  }
 
   function emit(payload: ModelPayload) {
     const subscribers = listeners.get("model_writes");
@@ -275,6 +298,24 @@ export function createMemoryPlatform(): Platform {
 
         case "plugin_build_install":
           throw new RpcError("unsupported", "浏览器预览不支持本地编译安装，请在桌面宿主中操作");
+
+        case "mcp_status":
+          return buildMcpStatus() as T;
+
+        case "mcp_start": {
+          const req = payload as McpStartReq | undefined;
+          const requested = req?.port ?? settings.mcpPort;
+          mcpRunning = true;
+          mcpActivePort = requested === 0 ? 9421 : requested;
+          mcpStartedAt = new Date().toISOString();
+          return buildMcpStatus() as T;
+        }
+
+        case "mcp_stop":
+          mcpRunning = false;
+          mcpActivePort = null;
+          mcpStartedAt = null;
+          return buildMcpStatus() as T;
 
         default:
           throw new RpcError("unknown_command", `unknown command: ${cmd}`);

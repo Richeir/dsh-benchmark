@@ -8,7 +8,109 @@ mod embedded_runtime;
 mod logging;
 mod rpc;
 
-struct ManagedMcpServer(std::sync::Mutex<Option<dsh_mcp_server::http::HttpServerHandle>>);
+pub struct ManagedMcpServer(std::sync::Mutex<Option<dsh_mcp_server::http::HttpServerHandle>>);
+
+impl ManagedMcpServer {
+    fn new(initial: Option<dsh_mcp_server::http::HttpServerHandle>) -> Self {
+        Self(std::sync::Mutex::new(initial))
+    }
+
+    fn build_status(
+        guard: &Option<dsh_mcp_server::http::HttpServerHandle>,
+        settings: &app_core::Settings,
+        config_root: &std::path::Path,
+    ) -> app_rpc_schema::McpServerStatus {
+        let discovery_path = dsh_mcp_server::discovery::discovery_path(config_root)
+            .to_string_lossy()
+            .into_owned();
+        match guard {
+            Some(server) => {
+                let info = server.info();
+                app_rpc_schema::McpServerStatus {
+                    running: true,
+                    url: Some(info.url.clone()),
+                    health_url: Some(format!("http://{}:{}/health", info.host, info.port)),
+                    host: info.host.clone(),
+                    port: Some(info.port),
+                    configured_port: settings.mcp_port,
+                    auto_start: settings.mcp_enabled,
+                    discovery_path,
+                    mode: Some(info.mode.clone()),
+                    started_at: Some(info.started_at.clone()),
+                }
+            }
+            None => app_rpc_schema::McpServerStatus {
+                running: false,
+                url: None,
+                health_url: None,
+                host: "127.0.0.1".to_string(),
+                port: None,
+                configured_port: settings.mcp_port,
+                auto_start: settings.mcp_enabled,
+                discovery_path,
+                mode: None,
+                started_at: None,
+            },
+        }
+    }
+
+    pub fn status(
+        &self,
+        settings: &app_core::Settings,
+        config_root: &std::path::Path,
+    ) -> app_rpc_schema::McpServerStatus {
+        let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        Self::build_status(&guard, settings, config_root)
+    }
+
+    pub fn start(
+        &self,
+        ctx: rpc::AppCtx,
+        config_root: std::path::PathBuf,
+        port_override: Option<u16>,
+        settings: &app_core::Settings,
+    ) -> Result<app_rpc_schema::McpServerStatus, app_commands::Error> {
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mut existing) = guard.take() {
+            existing.shutdown();
+        }
+        let requested_port = port_override.unwrap_or(settings.mcp_port);
+        if requested_port != 0 && requested_port < 1024 {
+            return Err(app_commands::Error::Validation(
+                "MCP 端口必须为 0（随机端口）或 1024–65535".to_string(),
+            ));
+        }
+        let server =
+            dsh_mcp_server::http::start(ctx, config_root.clone(), Some(requested_port), "desktop")
+                .map_err(|error| {
+                    app_commands::Error::Runner(format!("启动 MCP 服务失败：{error}"))
+                })?;
+        log::info!("MCP HTTP server listening at {}", server.url());
+        *guard = Some(server);
+        Ok(Self::build_status(&guard, settings, &config_root))
+    }
+
+    pub fn stop(
+        &self,
+        settings: &app_core::Settings,
+        config_root: &std::path::Path,
+    ) -> app_rpc_schema::McpServerStatus {
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mut server) = guard.take() {
+            log::info!("stopping MCP HTTP server at {}", server.url());
+            server.shutdown();
+        }
+        Self::build_status(&guard, settings, config_root)
+    }
+
+    pub fn shutdown(&self) {
+        if let Ok(mut guard) = self.0.lock()
+            && let Some(mut server) = guard.take()
+        {
+            server.shutdown();
+        }
+    }
+}
 
 pub fn run() {
     let app = tauri::Builder::default()
@@ -82,16 +184,25 @@ pub fn run() {
                 });
             app.manage(bench::Supervised::new(supervisor, app.handle().clone()));
 
+            let app_settings = database.get_settings().unwrap_or_default();
             let mcp_disabled = std::env::var("DSH_BENCHMARK_MCP_DISABLE")
                 .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true"))
                 .unwrap_or(false);
             let mcp_handle = if mcp_disabled {
                 log::info!("embedded MCP HTTP server disabled via DSH_BENCHMARK_MCP_DISABLE");
                 None
+            } else if !app_settings.mcp_enabled {
+                log::info!("embedded MCP HTTP server auto-start disabled in settings");
+                None
             } else {
-                let port_override = std::env::var("DSH_BENCHMARK_MCP_PORT")
+                let env_port = std::env::var("DSH_BENCHMARK_MCP_PORT")
                     .ok()
                     .and_then(|v| v.trim().parse::<u16>().ok());
+                let port_override = match env_port {
+                    Some(port) => Some(port),
+                    None if app_settings.mcp_port == dsh_mcp_server::http::DEFAULT_MCP_PORT => None,
+                    None => Some(app_settings.mcp_port),
+                };
                 match dsh_mcp_server::http::start(
                     rpc::AppCtx::for_mcp(app.handle().clone()),
                     config_root,
@@ -108,7 +219,7 @@ pub fn run() {
                     }
                 }
             };
-            app.manage(ManagedMcpServer(std::sync::Mutex::new(mcp_handle)));
+            app.manage(ManagedMcpServer::new(mcp_handle));
 
             // Local model writes are forwarded immediately, in batches, so the
             // window that made the write gets a fast echo and other windows stay
@@ -187,10 +298,8 @@ pub fn run() {
             }
         } else if matches!(event, tauri::RunEvent::Exit)
             && let Some(state) = app_handle.try_state::<ManagedMcpServer>()
-            && let Ok(mut guard) = state.0.lock()
-            && let Some(mut server) = guard.take()
         {
-            server.shutdown();
+            state.shutdown();
         }
     });
 }

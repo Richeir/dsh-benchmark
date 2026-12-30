@@ -115,7 +115,9 @@ pub fn list_tools() -> Vec<ToolDef> {
                     "theme": { "type": "string", "enum": ["light", "dark", "system"] },
                     "dshInstallDir": { "type": ["string", "null"] },
                     "dshOpsSourceDir": { "type": ["string", "null"] },
-                    "dshLiveCompactSourceDir": { "type": ["string", "null"] }
+                    "dshLiveCompactSourceDir": { "type": ["string", "null"] },
+                    "mcpEnabled": { "type": "boolean" },
+                    "mcpPort": { "type": "integer", "minimum": 0, "maximum": 65535 }
                 }
             }),
         },

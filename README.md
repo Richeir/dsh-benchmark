@@ -87,7 +87,7 @@ node tools/experiments/cli.ts run --dataset swebench --data ./swebench.jsonl --a
 
 项目内置 MCP Server 与配套 Agent Skill（[skills/dsh-benchmark/SKILL.md](skills/dsh-benchmark/SKILL.md)），方便第三方 Harness 学习工作流并直接驱动 `dsh-benchmark`：
 
-- **桌面端内嵌 Streamable HTTP**：桌面端启动后自动监听本地端口（默认 `http://127.0.0.1:18421/mcp`，健康检查 `GET /health`），并写入发现文件 `~/.tranquillitatis-lab/dsh-benchmark/mcp-server.json`。可通过 `DSH_BENCHMARK_MCP_PORT` 指定端口或 `DSH_BENCHMARK_MCP_DISABLE=1` 关闭。
+- **桌面端内嵌 Streamable HTTP**：桌面端启动后自动监听本地端口（默认 `http://127.0.0.1:9421/mcp`，健康检查 `GET /health`），并写入发现文件 `~/.tranquillitatis-lab/dsh-benchmark/mcp-server.json`。可在应用「设置 → MCP 设置」中开关服务、修改端口（`0` = 随机端口），也可通过环境变量 `DSH_BENCHMARK_MCP_PORT` 指定端口或 `DSH_BENCHMARK_MCP_DISABLE=1` 关闭。
 - **Stdio 模式（自动代理 / 无头独立运行）**：运行 `npm run mcp` 或 `dsh-benchmark-mcp`。若桌面端正在运行则自动代理到内嵌 HTTP 服务，否则直接以无头模式读写同一配置目录并执行评测。
 
 ```json

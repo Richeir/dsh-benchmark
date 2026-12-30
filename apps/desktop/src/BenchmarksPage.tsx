@@ -449,7 +449,7 @@ export function BenchmarksPage({ platform, active = true, onRunStarted }: Benchm
                 <input
                   type="number"
                   min="1"
-                  placeholder="留空用任务默认"
+                  placeholder="默认 60 秒"
                   value={timeoutSeconds}
                   onChange={(event) => setTimeoutSeconds(event.target.value)}
                 />

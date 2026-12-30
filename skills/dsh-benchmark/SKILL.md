@@ -17,10 +17,10 @@ When the `dsh-benchmark` desktop app is running, it automatically starts a local
 ~/.tranquillitatis-lab/dsh-benchmark/mcp-server.json
 ```
 
-Read `url` from that file (default: `http://127.0.0.1:18421/mcp`). You can check liveness with `GET /health` on the same origin.
+Read `url` from that file (default: `http://127.0.0.1:9421/mcp`). You can check liveness with `GET /health` on the same origin.
 
 Environment variables:
-- `DSH_BENCHMARK_MCP_PORT`: Override the listening port (default `18421`). If no override is given and `18421` is already in use, the server falls back to an ephemeral port (`127.0.0.1:0`) and records the chosen port in `mcp-server.json`.
+- `DSH_BENCHMARK_MCP_PORT`: Override the listening port (default `9421`; `0` picks a random port). If no override is given and `9421` is already in use, the server falls back to an ephemeral port (`127.0.0.1:0`) and records the chosen port in `mcp-server.json`.
 - `DSH_BENCHMARK_MCP_DISABLE`: Set to `1` or `true` to disable the embedded HTTP server.
 
 ### 2. Stdio MCP Binary (Auto-Proxy or Headless Standalone)

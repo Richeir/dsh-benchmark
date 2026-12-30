@@ -13,5 +13,5 @@
     { "type": "fileEquals", "path": "package.json", "expect": "manifestSource" }
   ],
   "repeat": 1,
-  "timeoutMs": 2400000
+  "timeoutMs": 60000
 }

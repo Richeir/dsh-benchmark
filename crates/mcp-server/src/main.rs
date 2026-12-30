@@ -12,7 +12,7 @@ USAGE:
 OPTIONS:
   --stdio             Run newline-delimited JSON-RPC over stdio (default)
   --http              Run a standalone Streamable HTTP MCP server
-  --port <u16>        Port to bind in --http mode (default: 18421 or ephemeral fallback)
+  --port <u16>        Port to bind in --http mode (default: 9421 or ephemeral fallback; 0 = random)
   --url <url>         Explicit upstream MCP HTTP URL to proxy to in --stdio mode
   --standalone        In --stdio mode, skip discovery/proxy and run headless directly
   --version           Print version and exit

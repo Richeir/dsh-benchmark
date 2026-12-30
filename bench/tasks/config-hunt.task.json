@@ -8,5 +8,5 @@
   },
   "verify": [{ "type": "fileEquals", "path": "answer.txt", "expect": "answer" }],
   "repeat": 1,
-  "timeoutMs": 120000
+  "timeoutMs": 60000
 }

@@ -195,6 +195,11 @@ pub fn settings_set(host: &impl Host, request: SettingsSetReq) -> Result<Setting
             settings.theme
         )));
     }
+    if settings.mcp_port != 0 && settings.mcp_port < 1024 {
+        return Err(Error::Validation(
+            "MCP 端口必须为 0（随机端口）或 1024–65535".to_string(),
+        ));
+    }
 
     let source = UpdateSource::Window {
         label: host.client_id().to_string(),
@@ -291,7 +296,7 @@ pub fn benchmark_run_start(
             "并行任务数必须在 1 到 3 之间".to_string(),
         ));
     }
-    let retries = request.retries.unwrap_or(0);
+    let retries = request.retries.unwrap_or(1);
     if !(0..=3).contains(&retries) {
         return Err(Error::Validation(
             "失败重试次数必须在 0 到 3 之间".to_string(),
@@ -702,7 +707,7 @@ fn default_repeat() -> u32 {
 }
 
 fn default_task_timeout_ms() -> u32 {
-    900_000
+    60_000
 }
 
 pub fn benchmark_task_catalog(
@@ -3143,7 +3148,7 @@ mod tests {
         assert_eq!(items[0].id, "config-hunt");
         assert_eq!(items[0].checks, vec!["fileContains".to_string()]);
         assert_eq!(items[0].repeat, 1);
-        assert_eq!(items[0].timeout_ms, 900_000);
+        assert_eq!(items[0].timeout_ms, 60_000);
         assert_eq!(items[1].id, "csv-sum");
         assert_eq!(items[1].checks, vec!["fileEquals".to_string()]);
         assert_eq!(items[1].repeat, 2);
@@ -3500,6 +3505,7 @@ mod tests {
                     dsh_install_dir: None,
                     dsh_ops_source_dir: Some(source.to_string_lossy().into_owned()),
                     dsh_live_compact_source_dir: None,
+                    ..Settings::default()
                 },
                 &UpdateSource::Window {
                     label: "main".to_string(),
@@ -3583,6 +3589,7 @@ mod tests {
                     dsh_install_dir: None,
                     dsh_ops_source_dir: Some(dir.to_string_lossy().into_owned()),
                     dsh_live_compact_source_dir: None,
+                    ..Settings::default()
                 },
                 &UpdateSource::Window {
                     label: "main".to_string(),
