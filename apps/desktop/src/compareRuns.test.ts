@@ -329,17 +329,21 @@ describe("buildMultiPairedReport & formatMultiReportMarkdown", () => {
     expect(md).toContain("credits (DeepSeek-Flash 闲时 ¥)");
   });
 
-  test("estimates DeepSeek-Flash off-peak CNY credits accurately and clamps cache hits", () => {
-    // 1M input with 400K cache hit (600K miss * ¥1.00 + 400K hit * ¥0.02) + 100K output * ¥4.00
+  test("estimates DeepSeek-Flash off-peak CNY credits from disjoint cache-miss and cache-hit tokens", () => {
+    // 1M cache-miss input * ¥1.00 + 400K cache hit * ¥0.02 + 100K output * ¥4.00
     const cny = estimateCreditsCny(1_000_000, 100_000, 400_000);
-    expect(cny).toBeCloseTo(0.6 + 0.008 + 0.4, 8);
-    expect(formatCreditsCny(cny)).toBe("¥1.01");
+    expect(cny).toBeCloseTo(1.0 + 0.008 + 0.4, 8);
+    expect(formatCreditsCny(cny)).toBe("¥1.41");
     expect(formatCreditsCny(0.0042)).toBe("¥0.0042");
     expect(formatCreditsCny(null)).toBe("—");
 
-    // Cache hit larger than input should not yield negative miss cost
-    const clamped = estimateCreditsCny(100_000, 0, 500_000);
-    expect(clamped).toBeCloseTo(0.002, 8);
+    // Cache reads are disjoint from inputTokens; a large hit must be billed, not clipped away.
+    const hitHeavy = estimateCreditsCny(4_747, 2_139, 79_872);
+    expect(hitHeavy).toBeCloseTo(0.01490044, 8);
+
+    // Non-finite and negative counts collapse to zero defensively.
+    expect(estimateCreditsCny(-1, -1, -1)).toBe(0);
+    expect(Number.isFinite(estimateCreditsCny(Number.NaN, Number.NaN, Number.NaN))).toBe(true);
   });
 
   test("tags runs and markdown reports with SWE-bench, Terminal-Bench, and builtin suites", () => {

@@ -858,21 +858,20 @@ export const DEEPSEEK_FLASH_OFF_PEAK_CNY_PER_M = {
 
 /**
  * Estimates CNY (RMB) credits from token counts using DeepSeek-Flash off-peak rates.
- * Clamps cache hits to `inputTokens` defensively so `cacheMiss` is never negative.
+ * DSH session usage reports disjoint buckets: `inputTokens` is cache-miss input and
+ * `cacheReadTokens` is cache-hit input, so both are billed independently.
  */
 export function estimateCreditsCny(
-  inputTokens: number,
+  inputMissTokens: number,
   outputTokens: number,
   cacheReadTokens: number,
 ): number {
-  const safeInput = Math.max(0, Number.isFinite(inputTokens) ? inputTokens : 0);
+  const safeMiss = Math.max(0, Number.isFinite(inputMissTokens) ? inputMissTokens : 0);
   const safeOutput = Math.max(0, Number.isFinite(outputTokens) ? outputTokens : 0);
-  const safeCache = Math.max(0, Number.isFinite(cacheReadTokens) ? cacheReadTokens : 0);
-  const cacheHit = Math.min(safeCache, safeInput);
-  const cacheMiss = safeInput - cacheHit;
+  const safeCacheHit = Math.max(0, Number.isFinite(cacheReadTokens) ? cacheReadTokens : 0);
   return (
-    (cacheMiss * DEEPSEEK_FLASH_OFF_PEAK_CNY_PER_M.inputMiss +
-      cacheHit * DEEPSEEK_FLASH_OFF_PEAK_CNY_PER_M.inputCacheHit +
+    (safeMiss * DEEPSEEK_FLASH_OFF_PEAK_CNY_PER_M.inputMiss +
+      safeCacheHit * DEEPSEEK_FLASH_OFF_PEAK_CNY_PER_M.inputCacheHit +
       safeOutput * DEEPSEEK_FLASH_OFF_PEAK_CNY_PER_M.output) /
     1_000_000
   );
