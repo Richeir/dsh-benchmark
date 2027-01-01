@@ -7,7 +7,9 @@ export interface GitOptions {
 }
 
 function git(args: readonly string[], options: GitOptions, cwd?: string, maxBuffer = 64 * 1024 * 1024): { stdout: string; stderr: string } {
-  const result = spawnSync(options.gitBinary ?? "git", [...args], {
+  // Keep worktree bytes identical to the committed blobs regardless of the host's
+  // core.autocrlf setting (Windows Git installs default it to true).
+  const result = spawnSync(options.gitBinary ?? "git", ["-c", "core.autocrlf=false", ...args], {
     cwd,
     encoding: "utf8",
     maxBuffer,
